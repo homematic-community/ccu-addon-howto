@@ -159,7 +159,17 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
      requests that carry its cookie, and a page on the addon's own port counts as another site.
      Browser calls to the system's `/api/` that change state send `X-Occulite-Request: 1`.
    - Keep the frontend proxy under `/addons/`, proxying to this system only; no `include`,
-     `cgi.*` or `$SERVER["socket"]` in the fragment. Add `nav.d/<ID>.json` if needed.
+     `cgi.*` or `$SERVER["socket"]` in the fragment. Add `nav.d/<ID>.json` if needed. A
+     WebSocket needs `proxy.header = ("upgrade" => "enable")`.
+   - A proxied path outside `/addons/` (a webhook) has no session gate: it needs a token of the
+     addon's own and must serve nothing else.
+   - The system's API takes credentials in the `Authorization` header only, never in a query
+     string: read an event stream with `fetch`, not with a token in an `EventSource` URL.
+   - If programs should reach the addon's read API through the system: accept
+     `X-Occulite-Auth: token` when `/state` confirms the token with the scope `addon:<ID>` (or
+     `*`), as a program and never as an administrator.
+   - Set the page's own `Content-Security-Policy`. Inside the shell geolocation and microphone
+     are off; a page that needs them offers itself in a new tab.
    - Follow `?theme=`/`?lang=` if feasible.
 7. **Self-updater.**
    - On openccu-lite, hide the update button, notice and modal, and show one line that points

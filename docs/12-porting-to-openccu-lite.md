@@ -204,6 +204,11 @@ Aim for no `root`. Test with the addon confined: that is the default for every n
   - elsewhere, keep your old login;
   - never trust the header on a CCU.
   - For Node-RED, use `adminAuth.tokenHeader: 'x-occulite-session'`.
+- **A read API for programs** (a datasource, a metrics endpoint) can be reached through the
+  system with an API token of the scope `addon:<id>`: accept a request whose
+  `X-Occulite-Auth` is `token` when `/state` confirms the token and its `scopes` hold
+  `addon:<id>` or `*`, and give it the program's routes only
+  ([11](11-openccu-lite.md#sessions)).
 - **Pass `?sid=` on only where it arrived.** A page opened without `?sid=` (after
   `ui.session_header`) must work without it, so don't fail on a missing `sid` when the header is
   there.
@@ -223,7 +228,18 @@ Aim for no `root`. Test with the addon confined: that is the default for every n
   what the system accepts (proxying to this system only, no `include`, no `cgi.*`, no
   `$SERVER["socket"]`). Add a `nav.d/<id>.json` if your fragment is not a plain `proxy.server`
   mapping. Honour `?theme=` and `?lang=` and the
-  `openccu-lite:theme` message if you can. Allow same-origin framing.
+  `openccu-lite:theme` message if you can. Allow same-origin framing. A WebSocket through
+  the fragment needs `proxy.header = ("upgrade" => "enable")`.
+- **A path outside `/addons/`** (a webhook for a device that cannot log in) is open to the
+  network without the gate: guard it with a token of your own, and serve nothing else there.
+- **Security headers.** Set your own `Content-Security-Policy`, with `frame-ancestors` if the
+  page must not be framed. Inside the shell the Geolocation API and the microphone are off
+  (the shell's `Permissions-Policy`); offer the page in a tab of its own if it needs them
+  ([11](11-openccu-lite.md#security-headers-on-an-addons-page)).
+- **A VPN, tunnel or overlay-network addon** that forwards its peers' web requests declares
+  `runtime.web_ingress` and speaks the PROXY protocol on the socket the system gives it. It
+  never connects peers to `127.0.0.1:80`, where they would count as local processes
+  ([11](11-openccu-lite.md#a-web-ingress-for-tunnel-addons)).
 - **Hide the self-updater on openccu-lite** (button, notice, modal). Show one line such as
   "Updates are installed from the openccu-lite Addons page" with a link to `/addons`. Make the
   updater's start command answer `403` with the same text. `update_check.cgi` may stay. A release

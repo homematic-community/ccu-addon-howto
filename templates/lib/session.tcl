@@ -34,7 +34,12 @@ proc check_session sid {
 #   through, and so does an openccu-lite image from before it. So it is read on
 #   openccu-lite only, and the box is asked about it:
 #   GET /api/auth/v1/state with the id as Bearer has to answer that very session.
-#   An API token (/state names no sid for it) is refused. Where the header is
+#   An API token (/state names no sid for it) is refused: a settings page is for
+#   people. (The gate also lets a program through with a token of the scope
+#   addon:<id>; such a request carries X-Occulite-Auth: token and
+#   X-Occulite-Token: <name>, and the token itself in X-Occulite-Session. An
+#   addon that serves programs checks /state's scopes for addon:<id> itself;
+#   see chapter 11.) Where the header is
 #   there it decides; ?sid=@...@ and the ReGa check above stay for a CCU, OpenCCU
 #   and openccu-lite images without the header.
 #

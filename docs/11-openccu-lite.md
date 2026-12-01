@@ -592,6 +592,7 @@ validate against [manifest.schema.json](https://github.com/openccu-lite/occulite
 | `watchdog_seconds` | 10 to 600, only with `daemon: true`: the daemon pings systemd's watchdog, and one that stops pinging is killed and started again ([above](#installation-and-the-generated-unit); from `2.1.0-dev.0`) |
 | `api_scopes` | scopes for the addon's own API token (below) |
 | `bin` | a directory of the addon's tree with command-line tools, put on the `PATH` of login shells (below; from `1.2.1`) |
+| `web_ingress` | `{"ranges": [...]}` for a tunnel or VPN addon that brings its peers' web requests into the web server ([below](#a-web-ingress-for-tunnel-addons); from `1.1.0`) |
 | `note` | the user's sentence: why the addon needs what it declares. Shown behind the card's *Details* on the Addons page and in the install question |
 | `technical` | the technical account beside `note` (from `2.0.0`): what the addon reads, which ports it opens, what it contacts outside the system and where its data lives. Shown below the note, followed by what the system derives from the block itself (root or own user, ports, capabilities, groups, paths, scopes) |
 
@@ -742,8 +743,39 @@ archive to the same installer an upload takes.
   unix socket in your tree), `setenv.*` headers, `alias.url` and `server.errorfile-prefix` inside
   your tree, a few more static and limit settings, and `$HTTP[...]` conditions. Not allowed:
   `include`, `include_shell`, `$SERVER["socket"]`, `cgi.*`, `magnet.*`, `auth.*`, `ssl.*`,
-  variables. WebSockets pass. Keep the proxied path under `/addons/`, otherwise the gate and the
-  session header do not apply to it.
+  variables. Keep the proxied path under `/addons/`, otherwise the gate and the session header
+  do not apply to it (the exception is below).
+- **WebSockets** through the fragment need `proxy.header = ("upgrade" => "enable")` beside
+  `proxy.server`; the check accepts it. The gate adds `X-Occulite-Session` to the upgrade
+  request as to any other. A browser cannot set a custom header on a WebSocket, so a secret
+  of the addon's own goes into the first message, never into the URL. A server-side ping
+  every 20 s keeps the proxied connection open and notices a browser that went away.
+- **A settings page beside a proxied frontend.** An addon with its own server usually has both:
+  the frontend at `/addons/<id>/`, proxied to the daemon, and a static settings page. Give the
+  settings page a www entry of another name (`addons/www/<id>-config`, a link into the addon's
+  tree) and name it in `ui.settings_url`. Every entry of `addons/www` that is a link into the
+  addon's own directory stays readable for the web server; the rest of a confined addon's
+  tree is closed.
+- **A path outside `/addons/` has no gate.** The fragment check does not confine the proxied
+  path to `/addons/`: a fragment may proxy `/hooks/<id>/…` for a device that cannot log in (a
+  camera's webhook). Such a path is open to everyone who reaches the web server, without a
+  session and without `X-Occulite-Session`. The addon is then the only guard:
+  - a long random token in the path or a header, compared in constant time;
+  - an allowlist of client addresses where the caller is known;
+  - a rate limit, and a log line per refusal;
+  - nothing but the one function behind it: never the addon's API, never its pages.
+
+  Use it only for a caller that cannot hold a session or an API token. A program that can,
+  takes a token with the scope `addon:<id>` ([below](#sessions)).
+- **A loopback-only route for other programs on the system.** A route your daemon serves
+  outside the proxied path, on its loopback port (`http://127.0.0.1:<port>/inbound`), is
+  unreachable through the web server and from the network, while every local process reaches
+  it, another confined addon included. An addon-to-addon hook therefore needs no session and no
+  gate, but it needs **a secret of its own**.
+- **The forwarding headers** on a proxied request are lighttpd's: `X-Forwarded-For` (its last
+  element is the client) and `X-Forwarded-Proto`. Use them for an audit line or an HTTPS-only
+  rule. Another process on the system can connect to your loopback port and forge every header
+  named in this chapter: none of them is a credential by itself (see *Sessions*).
 
 ### Sessions
 
@@ -788,8 +820,8 @@ Rules for the header:
 - **Trust it only on openccu-lite.** A CCU forwards a client's header untouched, and your loopback
   port is open to every local process. Apply the detection rule above first and validate every
   value against `/state`.
-- Accept a session only when `/state` answers `authenticated: true` with the same `sid`. Refuse
-  API tokens there.
+- Accept a session only when `/state` answers `authenticated: true` with the same `sid`. An API
+  token has no `sid`: refuse it, unless your addon serves programs (next paragraph).
 - Fall back to `?sid=` and the shim when there is no header.
 - Admin-only settings pages check `role` (or `level`).
 
@@ -803,6 +835,46 @@ true}` in that release's manifest; the shell then opens it without `?sid=`. Keep
 
 An addon that logs users in itself (formerly through ReGa's user objects and UDP 1998) uses
 `POST /api/auth/v1/login {"username","password"}`.
+
+**Programs reach an addon through the gate with an API token** (images after `1.0.0-dev.35`).
+The gate in front of `/addons/<id>/` also accepts `Authorization: Bearer <token>` when the
+token holds the scope **`addon:<id>`** (or full access). That is the way for a program off the
+system (a Home Assistant integration, a Prometheus scrape): the addon's own port stays closed.
+
+- **How a program gets the token:** the user creates one on the system with that scope, or the
+  program asks for it with client pairing (`addons: ["<id>"]`, see
+  [APIs](#apis-an-addon-can-use)). An addon's own token never carries such a scope.
+- **At the gate:** `401` without a token or with an unknown one, `403` for a token without the
+  addon's scope. Its other scopes count for nothing there. The token is taken from the header
+  only, never from a URL or a cookie.
+- **What your server sees.** Besides `X-Occulite-Session`, which then holds the token itself,
+  the gate sets two identity headers and removes any copy a client sent:
+  - `X-Occulite-Auth`: `session` or `token`;
+  - `X-Occulite-Token`: the token's name, for a token only.
+- **How to check it.** Ask `/state` with the header's value as before. For a token it answers
+  `authenticated: true, user: "token:<name>", scopes: [...]` and no `sid`, `role` or `level`.
+  Accept it when `scopes` holds `addon:<your id>` or `*`, and treat it as a program, not as
+  an administrator: give it the read API it is meant for, not the settings.
+- A read API for programs sends no browser cookie, so the cross-site rule below does not apply
+  to it.
+- [templates/lib/session.tcl](../templates/lib/session.tcl) refuses tokens; a settings page is
+  for people.
+
+`X-Occulite-Auth: public` also exists: a `GET` the gate let through **without any credential**,
+for a view an addon registered for the Control app's public mode. An addon that registers no
+such view finds no session on that request and refuses it, which is the right answer.
+
+**Asking without keeping the session alive** (from `2.0.0`). `GET /api/auth/v1/state?peek=1`
+answers like `/state` but does not refresh the session's idle timer; the answer carries `peek:
+true`. Use it when your addon holds something open for a session (a terminal, a stream) and
+polls whether the session still stands. An older system ignores the parameter, and the poll
+then keeps the session alive. The check per request stays the plain one.
+
+**Reached through a tunnel?** A request that came in through a tunnel addon's web ingress
+(below) carries `X-Occulite-Ingress: <that addon's id>`; the system sets it and removes a
+client's copy. An addon that must not be reachable through a tunnel refuses a request that
+carries it. On such a request `X-Forwarded-Proto` is `http` unless the tunnel addon terminated
+TLS itself, so an "HTTPS only" rule has to know the header.
 
 ### Requests from other sites
 
@@ -835,6 +907,72 @@ Each refusal is a journal line that names the addon. What follows for an addon:
   request carries the session cookie (its path is `/api`), and a `POST`, `PUT`, `PATCH` or
   `DELETE` on that cookie alone also needs the header `X-Occulite-Request` with any value, or it
   is refused with `403 request-header`. A call with `Authorization: Bearer` needs none.
+
+### Security headers on an addon's page
+
+- **Your own headers arrive once and unchanged** (from `2.0.0`): `Content-Security-Policy`,
+  `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Cache-Control`. Where your
+  page does not set one of them, it gets the system's: `X-Frame-Options: SAMEORIGIN`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`. Before `2.0.0` the
+  system's values were added to yours (`DENY, SAMEORIGIN`), so **refuse framing with the CSP's
+  `frame-ancestors`**, which browsers prefer, and do not rely on `X-Frame-Options` alone.
+- **`Referrer-Policy: no-referrer` is the default.** A third-party service that wants a
+  referrer (a map's tile server, say) gets none unless the element sets its own
+  `referrerpolicy`, for example `strict-origin-when-cross-origin`: the origin, never the path.
+- **The shell's `Content-Security-Policy` does not reach your page.** It is on the shell's own
+  answers, and a framed document with its own address does not inherit its parent's policy.
+  What your page loads from elsewhere is limited by your own policy and by what your addon
+  promises its users, not by the system's header.
+- **The shell's `Permissions-Policy` does.** The shell answers with `camera=(self),
+  microphone=(), geolocation=()`, and a feature the top document switches off is off in every
+  frame below it. Inside the shell your page cannot use the Geolocation API or the microphone;
+  the camera is allowed to same-origin frames. **Opened in a tab of its own**
+  (`/addons/<id>/`), your page has no such policy and may ask. An addon that needs one of
+  these features detects the case (`document.featurePolicy`, or the `PERMISSION_DENIED` error)
+  and offers its page in a new tab.
+- **Plain HTTP from the network is redirected to HTTPS**, so your page is a secure context once
+  the user accepted the certificate, and the APIs that need one (geolocation, clipboard,
+  service workers) are there.
+
+### A web ingress for tunnel addons
+
+An addon that ends a VPN or an overlay network in its own process and forwards its peers' web
+requests itself has a problem: connected to `127.0.0.1:80`, every peer looks like a local
+process, which the system trusts. `runtime.web_ingress` (from `1.1.0`) gives such an addon a
+door of its own:
+
+```json
+"runtime": {"web_ingress": {"ranges": ["10.77.0.0/24"]}}
+```
+
+- **The socket.** The web server listens on `/run/lighttpd-addons/<id>/proxy.sock` with the
+  HAProxy **PROXY protocol**. Your addon sends one PROXY v2 header with the peer's address in
+  front of each request. The session gate, the login lockout, an API token's address ranges
+  and the journal then see the peer, not the loopback.
+- **Only inside `ranges`.** The web server answers 403 for a claimed address outside them, and
+  the system refuses it again (`403 ingress-range`). 1 to 8 ranges; none may hold the
+  loopback, link-local or multicast addresses or be wider than /8 (IPv4) or /32 (IPv6). The
+  ranges are the system's floor: your addon may be stricter and refuse a peer before a byte
+  reaches the web server.
+- **Who may use it.** The socket's directory belongs to the web server and the addon's group,
+  mode 0750: no other addon reaches it. It exists exactly while the addon is installed. The
+  web server restarts shortly after an install or uninstall that adds or removes a socket.
+- **TLS.** The socket speaks plain HTTP, because the tunnel encrypts: no HTTPS redirect and no
+  HSTS there, and `X-Forwarded-Proto` is `http`. An addon that terminates TLS itself sets the
+  PROXY v2 SSL TLV (`PP2_CLIENT_SSL`), and the request counts as `https`. The gate in front of
+  `/addons/`, the security headers and the body limits are the same as on the LAN ports.
+- A connection without a PROXY header is closed unanswered.
+- **There is no other door.** The fragment check refuses `$SERVER["socket"]` and
+  `extforward.*`: an addon cannot make the web server trust an address in any other way.
+
+The requests reach other addons with `X-Occulite-Ingress: <id>` (above). Worked examples:
+[lite-addon-wireguard](https://github.com/openccu-lite/lite-addon-wireguard) (plain HTTP on the
+socket) and [lite-addon-tailscale](https://github.com/openccu-lite/lite-addon-tailscale) (TLS
+terminated in the addon, with the SSL TLV, and a check of each peer before the ingress). The
+reference is `web_ingress` in
+[manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md)
+and *An addon's web ingress* in
+[system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md).
 
 ### Menu: settings page vs. frontend
 
@@ -915,7 +1053,13 @@ Each refusal is a journal line that names the addon. What follows for an addon:
     document format [meta-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-format.md),
     and the mapping from ReGa
     [porting-from-rega.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md).
-- **Credentials**, sent as `Authorization: Bearer …`:
+- **Credentials**, sent as `Authorization: Bearer …`. **The header is the only place** (from
+  `2.0.0`): the API reads no credential from the query string, neither a token nor a session id
+  in `?sid=`, on no route, the event streams included. Such a request is `401
+  unauthenticated`. (A library that cannot set a header sends the token as the basic-auth
+  password.) So a page that wants an event stream reads it with `fetch`
+  and the header, not with an `EventSource` on a URL that carries a token; occulite-client
+  does. `?sid=` lives on under `/addons/` alone.
   - `/usr/local/etc/occulite/local-token` is readable by every addon and has scope `meta:read`
     only;
   - your addon's own token, `/run/occulite/addon-tokens/<id>.api`, carries the scopes from
