@@ -12,6 +12,9 @@
   numerically, treat a prerelease as older than its release, and never offer a downgrade.
 - Put the version into a `versions` (RedMatic) or `VERSION` file in the addon and let `info` read
   it; the build writes it from `package.json` or the repository's single source of truth.
+  openccu-lite reads the first line of a `VERSION` file in the addon's directory itself when
+  it cannot run `info`, for an addon that is disabled and has no manifest: keep that line a
+  bare version (letters, digits and `.+_~-`, at most 32 characters).
 
 ## Assets
 

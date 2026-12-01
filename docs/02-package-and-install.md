@@ -198,4 +198,9 @@ ssh root@ccu '/usr/local/etc/config/rc.d/<name> start'
 
 On OpenCCU the WebUI path can be replayed 1:1: copy the archive to
 `/usr/local/tmp/new_addon.tar.gz` and run `/bin/install_addon`; its exit code is what the WebUI
-would show.
+would show. One difference: **a fresh install from the shell does not start the service.**
+`update_script` starts the service only on an update (when it ran before), and after a fresh
+install the WebUI reboots, which is what starts it there. From the shell nothing reboots, so
+start it yourself (`rc.d/<name> start`). On openccu-lite the same command hands the archive to
+the system's install, which starts a new addon in its unit
+([11](11-openccu-lite.md#installation-and-the-generated-unit)).

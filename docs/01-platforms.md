@@ -13,7 +13,7 @@ WebUI, with systemd, and runs each addon as its own user by default ([11](11-ope
 | glibc | **2.27** (Buildroot 2018.08) | current (2.43 on 3.89.8) | current (2.44 on `1.0.0-dev.28`) |
 | busybox | 1.29 | 1.38 | 1.38 |
 | Tcl (`/bin/tclsh`, runs every CGI) | **8.2.3** | 8.6 | 8.6, with tcllib; CGIs under `/addons/` are run by occulited ([11](11-openccu-lite.md)) |
-| `/VERSION` | `VERSION=3.89.8`, `PRODUCT=ccu3`, `PLATFORM=rpi3` | `VERSION=3.89.8.20260719`, `PRODUCT=ova` or `rpi4` etc., `PLATFORM=...` | OpenCCU's three lines (`VERSION=3.89.11.20260919`, `PRODUCT=rpi4` etc.) plus `VARIANT=lite` and `LITE=1.0.0-dev.28` |
+| `/VERSION` | `VERSION=3.89.8`, `PRODUCT=ccu3`, `PLATFORM=rpi3` | `VERSION=3.89.8.20260719`, `PRODUCT=ova` or `rpi4` etc., `PLATFORM=...` | OpenCCU's three lines (`VERSION=3.89.14`, `PRODUCT=rpi4` etc.) plus `VARIANT=lite` and `LITE=2.0.2`. `VERSION` is the three-part firmware version, as on a CCU3; the early pre-releases carried OpenCCU's build date as a fourth part (`3.89.11.20260919`) |
 | Addon install | at the shutdown of a reboot, in a chroot | live, reboot only on exit code 10 | live, by occulited (upload or catalogue); a new addon starts in its unit even after exit code 10 |
 | monit | no | yes (`/usr/local/etc/monit*.cfg` are included) | no; systemd tracks the addon's unit |
 | 32-bit compat loaders | n/a | yes: `/lib/ld-linux.so.2` on x86_64, `/lib/ld-linux-armhf.so.3` on aarch64, so old i386/armv7 helper binaries still run | yes, as OpenCCU (`/lib32`) |
@@ -23,7 +23,8 @@ WebUI, with systemd, and runs each addon as its own user by default ([11](11-ope
 Sources: the values were read from the lab systems (`/VERSION`, `/lib/libc.so.6`, `busybox`,
 `tclsh` with `info patchlevel`, `/lib`, `/media`), see [10-sources.md](10-sources.md). The
 openccu-lite column is from the `v1.0.0-dev.28` release: its build configuration, the SBOMs
-published with it (glibc, busybox, Tcl) and occulited's documents.
+published with it (glibc, busybox, Tcl) and occulited's documents; the `/VERSION` row is from
+`2.0.2`. Compare `VERSION` part by part and never assume a fourth part.
 
 ## What is what on disk
 
