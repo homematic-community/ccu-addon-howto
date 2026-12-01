@@ -1,9 +1,9 @@
 # 11 openccu-lite
 
-[openccu-lite](https://github.com/hobbyquaker/openccu-lite) is a Homematic CCU firmware built
+[openccu-lite](https://github.com/openccu-lite/openccu-lite) is a Homematic CCU firmware built
 from OpenCCU **without ReGaHSS**. It keeps the radio stack (`rfd`, `hs485d`, `HMIPServer`) and
 replaces init scripts and busybox services with **systemd**. A Go service,
-[`occulited`](https://github.com/hobbyquaker/occulited), handles device names, rooms and
+[`occulited`](https://github.com/openccu-lite/occulited), handles device names, rooms and
 functions, logins, system administration and addon management. There is no built-in WebUI. The
 user picks a frontend (Homematic Manager, Node-RED via RedMatic, …) and installs it as an addon.
 
@@ -12,24 +12,24 @@ is different, and what is gone. [12](12-porting-to-openccu-lite.md) turns this i
 checklist. [templates/PORTING-PROMPT.md](../templates/PORTING-PROMPT.md) is the same checklist
 as a prompt for a coding agent.
 
-**Status: September 2026, openccu-lite `1.0.0-dev.28`,** the first public release (a
-pre-release for test systems, [releases](https://github.com/hobbyquaker/openccu-lite/releases)).
-Everything below was read from the code and the documents of that release; the first version of
-this chapter (`1.0.0-dev.1`) was also checked on test systems (x86_64 OVA, Raspberry Pi 4).
-What landed later names its version ("since `1.0.0-dev.29`", "images after `1.0.0-dev.30`"),
-read from the code as of the end of September 2026. The list at the end names what may still
-change.
+**Status: December 2026, openccu-lite `2.0.2`** (the current release; `2.1.0-dev.2` is the newest
+pre-release, [releases](https://github.com/openccu-lite/openccu-lite/releases)). The chapter was
+first read from the code and the documents of `1.0.0-dev.28`, the first public release, and
+checked on test systems (x86_64 OVA, Raspberry Pi 4); since then it follows the code and the
+documents up to `2.1.0-dev.2`. What landed after `1.0.0-dev.28` names its version ("since
+`1.0.0-dev.29`", "from `2.0.0`"; a feature that came with a pre-release of a version is named by
+that version). The list at the end names what may still change.
 
 **The references this chapter summarises** (normative where they say so):
 
 | Document | What it defines |
 | --- | --- |
-| [occulited `docs/manifest-format.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest-format.md) and [`manifest.schema.json`](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest.schema.json) | the addon manifest `openccu-lite.json` |
-| [occulited `docs/catalog-format.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/catalog-format.md) | the addon catalogue |
-| [occulited `docs/meta-api.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-api.md) and [`meta-format.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-format.md) | the metadata API: names, rooms, functions |
-| [occulited `docs/system-api.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md) | the system and auth APIs, lite-rpc, the addon CGIs, the embedding contract |
-| [openccu-lite `docs/addons.md`](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/addons.md) | addons on the system: the ReGa and architecture checks, confinement, the start/stop wrapper |
-| [openccu-lite `docs/porting-from-rega.md`](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/porting-from-rega.md) | the mapping from ReGa to the metadata API, and what has no replacement |
+| [occulited `docs/manifest-format.md`](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md) and [`manifest.schema.json`](https://github.com/openccu-lite/occulited/blob/master/docs/manifest.schema.json) | the addon manifest `openccu-lite.json` |
+| [occulited `docs/catalog-format.md`](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md) | the addon catalogue |
+| [occulited `docs/meta-api.md`](https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md) and [`meta-format.md`](https://github.com/openccu-lite/occulited/blob/master/docs/meta-format.md) | the metadata API: names, rooms, functions |
+| [occulited `docs/system-api.md`](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md) | the system and auth APIs, lite-rpc, the addon CGIs, the embedding contract |
+| [openccu-lite `docs/addons.md`](https://github.com/openccu-lite/openccu-lite/blob/main/docs/addons.md) | addons on the system: the ReGa and architecture checks, confinement, the start/stop wrapper |
+| [openccu-lite `docs/porting-from-rega.md`](https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md) | the mapping from ReGa to the metadata API, and what has no replacement |
 
 ## Platform at a glance
 
@@ -90,9 +90,27 @@ from the catalogue* button.
 
 Upload, catalogue install and catalogue update all end in the same place: OpenCCU's
 `/bin/install_addon`, which runs your `update_script HM-RASPBERRYMATIC` as root, exactly as in
-[02](02-package-and-install.md) (stdout discarded, exit 0 / 10 / 13 / 101–106).
-`update_script` runs as root in a transient scope, never confined. occulited writes the
-script's output to the journal as `addon-install`.
+[02](02-package-and-install.md) (exit 0 / 10 / 13 / 101–106).
+`update_script` runs as root in a transient scope, never confined. The install's output is in
+the journal as `addon-install`.
+
+**A failing `update_script`'s last lines are shown** (from `2.0.0`). The CCU3 and OpenCCU discard
+the script's output. openccu-lite keeps it, and when the script exits with anything but 0 or 10,
+its last 20 lines (stdout and stderr, each cut at 400 characters) appear under the exit code on
+the Addons page and on the command line. So a script that refuses something **says why before
+it exits**; `logger` the same line for the classic firmwares. A script that succeeds stays
+silent to the user.
+
+**A package for another architecture is refused before any of its code runs** (from `2.0.0`).
+The system reads the archive: when it holds ELF programs (executables; libraries and Node.js
+native modules do not count) and none of them is for this system or for the 32-bit machine of
+its family (aarch64 also runs armv7l, x86_64 also runs i386), the install ends with *This
+package of <id> is for aarch64; this system is x86_64. Take the package for x86_64: <file>.
+Nothing was installed.* The file name comes from the manifest's `release` pattern and
+`version`, so a manifest with both gets the exact name. A package of scripts passes, and so
+does one that carries programs for every architecture. Keep your own architecture check in
+`update_script` ([02](02-package-and-install.md)) for the classic firmwares; here the system's
+check comes first.
 
 **Before** `update_script` runs, occulited reads `openccu-lite.json` from the root of the archive
 (below). **After** it returns, occulited applies the manifest to the addon whose rc.d entry the
@@ -340,8 +358,8 @@ What this means for your code:
 it out of the archive before `update_script` runs and applies it as declared; the accepted copy is
 kept root-owned outside the addon's directory. The file in your addon directory is never read
 again. The full format is
-[manifest-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest-format.md);
-validate against [manifest.schema.json](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest.schema.json).
+[manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md);
+validate against [manifest.schema.json](https://github.com/openccu-lite/occulited/blob/master/docs/manifest.schema.json).
 
 ```json
 {
@@ -359,18 +377,41 @@ validate against [manifest.schema.json](https://github.com/hobbyquaker/occulited
 }
 ```
 
-- **Identity:** `format` (1), `id` (the rc.d name), `name`, `description`, `homepage`,
-  `licence`, an informational `version`. Texts are `{"de": …, "en": …}` or one string.
+- **Identity:** `format` (1), `id` (the rc.d name), `name`, `summary`, `description`,
+  `homepage`, `changelog`, `licence`, an informational `version`. Texts are `{"de": …, "en": …}`
+  or one string.
+  - **`summary`** (from `2.0.0`) is one line of at most 80 characters per language: what the
+    addon does, not how. The catalogue's card on the Addons page shows it, and the
+    `description` moves into the card's *Details*. Without a summary the card shows the
+    description. A longer summary is cut, never refused.
+  - **`changelog`** is an `http(s)` URL of your release notes (a `CHANGELOG.md`, say). The
+    Addons page links it as *Release notes* beside an offered update. Without it the link goes
+    to the GitHub release page of the offered version, so set it only when your release pages
+    do not carry the notes.
 - **`release`:** `github` (`owner/repo`), `asset` with `{arch}` and `{version}`, or a per-arch
   `assets` map, and `fallback_asset` for an architecture-independent package. A sibling
   `<asset>.sha256` is verified when present, so publish one ([07](07-updates-and-releases.md)).
+  `prerelease: true` is for a project without a stable release yet (below).
 - **`requires`:** `architectures`, the oldest `lite` version, `forms` (`sd`, `ova`), and
   `rega: true` for an addon that needs the ReGa. **A manifest without `rega` says the addon runs
   without it**, which replaces the `openccu-lite.ok` marker.
-- **`ui`:** `icon`, `logo` (and `_dark` variants) as paths inside the package; `settings_url`
-  when your `Config-Url` is not the settings page; `session_header: true` when this version reads
-  the session header everywhere the shell opens it (below); `own_updater: true` when it still
-  carries an updater of its own.
+  - **`lite` is enforced from `1.1.0`:** on an older system the install or update is refused
+    before anything is unpacked, from the catalogue, by upload and by `/bin/install_addon`. The
+    order is strict semantic versioning: `dev` < `alpha` < `beta` < `rc` < the release, so a
+    system on `1.1.0-rc.1` does not meet a minimum of `1.1.0`. **Name the first build that has
+    what you need.** `1.0.0` and older only read the key and refuse nothing. A minimum cuts
+    older systems off your updates, so declare it only when the addon is of no use without the
+    feature.
+  - **`architectures`** is checked at every install (from `2.0.0`). A project ships the same
+    manifest in every package, so list every architecture you build for: the list only refuses a
+    project that has no package for the system at all. The wrong package of a project that has
+    the right one is caught by the check of its programs
+    ([above](#installation-and-the-generated-unit)).
+- **`ui`:** `icon`, `logo` (and `_dark` variants), paths from the package root (below);
+  `settings_url` when your `Config-Url` is not the settings page; `session_header: true` when
+  this version reads the session header everywhere the shell opens it (below);
+  `own_updater: true` when it still carries an updater of its own; `fullscreen: true` when the
+  frontend can be the whole window ([below](#menu-settings-page-vs-frontend)).
 - **`runtime`**, what the unit is built from:
 
 | Key | Meaning |
@@ -380,12 +421,95 @@ validate against [manifest.schema.json](https://github.com/hobbyquaker/occulited
 | `groups` | supplementary groups, e.g. `["dialout"]`, `["usbstorage"]` for USB sticks. A group the system does not know is left out. A confined addon may not declare `occulite` or `root` (below) |
 | `data_dirs` | extra directories under `/usr/local/` that are chowned to the addon and writable. `/usr/local/<id>` is taken automatically when it exists |
 | `paths` | extra writable paths, not chowned |
-| `ports`, `port_info` | ports the daemon listens on, with protocol, TLS and a label. Each is a switch in the firewall, **closed by default** |
+| `ports`, `port_info` | ports the daemon listens on, with protocol (`proto`: `tcp` or `udp`), TLS and a label. Each is a switch in the firewall, **closed by default**. `port_info`'s `to` makes a port a range (below) |
 | `needs` | `[]`, or any of `rfd`, `hmipserver`, `hs485d`: what the unit waits for. Undeclared means after `rfd` and `HMIPServer` |
 | `start` | `"early"`: starts before the interface processes (above) |
 | `daemon` | `true` when the rc.d `start` leaves a process running (a broker, a server). The unit is a oneshot that stays *active* either way; with `daemon`, a unit whose processes are all gone shows as *Exited* (red, with *Start* offered and a Status warning) instead of *Completed*, and the system restarts the unit when its daemon ends (above). Leave it out for an addon that only prepares things. The system also learns it once the unit has held a process, but only the declaration covers the very first start |
 | `api_scopes` | scopes for the addon's own API token (below) |
-| `note` | why the addon needs what it declares, and what it contacts outside the system; shown on the Addons page |
+| `bin` | a directory of the addon's tree with command-line tools, put on the `PATH` of login shells (below; from `1.2.1`) |
+| `note` | the user's sentence: why the addon needs what it declares. Shown behind the card's *Details* on the Addons page and in the install question |
+| `technical` | the technical account beside `note` (from `2.0.0`): what the addon reads, which ports it opens, what it contacts outside the system and where its data lives. Shown below the note, followed by what the system derives from the block itself (root or own user, ports, capabilities, groups, paths, scopes) |
+
+A key the system does not know is ignored, at the top level and inside a block: a manifest
+written for a newer system still installs on an older one. The schema is the strict reader, so
+validate against the current one.
+
+**The images** (`ui.icon`, `icon_dark`, `logo`, `logo_dark`; served and shown by the system in
+the images after `1.0.0-dev.38`):
+
+- **The path is from the package root**, the archive's root where `openccu-lite.json` lies:
+  `mosquitto/www/icon.svg`, or `www/icon.svg` for a package that keeps `www` at its root. The
+  install reads the file out of the archive before `update_script` runs and keeps its own
+  copy, so it does not matter where your script copies it.
+- **Keep the file in your repository beside the manifest, at the same relative path.** Before an
+  install the catalogue fetches it from there (the manifest's directory counts as the package
+  root). A file your build creates or copies in from elsewhere is read from the release
+  package instead, which costs the system a download.
+- At most 256 KiB; SVG, PNG, JPEG, GIF or WebP, typed by content. A square icon (SVG, else PNG
+  of at least 64×64) and a wide logo (about 48 to 96 px high). The system shows them through
+  `<img>` only, with headers that keep an SVG a picture.
+- The shell shows the icon in the addon menu, the tab bar and the Services rows, and the logo
+  on the addon's card. The `_dark` variant shows in dark mode; a missing variant falls back to
+  the other, a missing icon to the logo and the reverse. Declare a dark variant only where the
+  light one does not work on a dark background.
+
+**Ports.**
+
+- **A range is one switch** (from `1.3.0`): `"ports": [51800], "port_info": {"51800": {"to":
+  51899, "proto": "tcp", "label": …}}` declares `51800-51899` as one switch and one firewall
+  rule, opened by its first port. It is meant for daemons whose port the user picks, such as
+  HomeKit bridges that each take a port of their own. An older system ignores `to` and shows
+  the first port alone.
+- **mDNS needs no declaration:** the firewall accepts UDP 5353 from the local networks on every
+  system, and link-local multicast always.
+- **Pick ports below 32768.** Linux hands out 32768 to 60999 to outgoing connections, and the
+  system does not reserve a declared port: another program's connection may hold it at the
+  moment your daemon starts, which then fails to bind. This holds for a loopback port as much
+  as for a declared one.
+
+**Command-line tools: `runtime.bin`** (from `1.2.1`). `"runtime": {"bin": "bin"}` puts
+`/usr/local/addons/<id>/bin` on the `PATH` of interactive login shells (an `ssh` prompt) while
+the addon is installed and switched on. The path is relative to the addon's directory, not to
+the package root.
+
+- **The directory is root's.** At every install and update the system gives it and everything
+  in it to root (no setuid, nothing group- or world-writable) and leaves it out when it hands
+  the rest of a confined addon's tree to the addon user. Your processes can run what is in it
+  and can never change it. A tool that must write next to itself writes into `etc/` or `var/`
+  instead. A file the addon user creates there later is not taken over, and the directory
+  then leaves the `PATH`.
+- **It is appended to the `PATH`**, so a command of the system or of BusyBox always wins. Give a
+  tool that the system has as well a name of its own, or tell users its full path.
+- **Write no profile snippet yourself.** The system writes
+  `/usr/local/etc/profile.d/addon-<id>.sh` and removes it with the addon. It acts in new
+  interactive shells only: units and scripts get nothing from it.
+- Your rc.d `uninstall` runs as the addon user and cannot remove that directory. Do not try:
+  the system removes it.
+- A system before `1.2.1` ignores the key: the addon installs and nothing is put on the
+  `PATH`. Declare `requires.lite` when the addon is of no use without it.
+
+**An addon with no service** (a set of tools, device data) needs little:
+
+- an rc.d script that answers `info` and `uninstall` and does nothing for `start` and `stop`;
+- no `daemon` in the manifest, and `"runtime": {}` when it declares nothing else. Its unit
+  stays *active (exited)*, which is correct for it;
+- an `update_script` that exits 0;
+- `.nobackup` in its program and data-only directories ([06](06-system-integration.md)).
+
+[lite-addon-tools](https://github.com/openccu-lite/lite-addon-tools) is a worked example.
+
+**Pre-releases** (from `2.0.0`). A release counts as a pre-release when GitHub flags it **or**
+its version has a pre-release part (`1.0.0-beta.0`, `v2.0.0-rc.1`), whatever the flag says. So
+tag betas as `-beta.N` or `-rc.N`.
+
+- By default the catalogue offers stable releases only.
+- `release.prerelease: true` is for a project without a stable release yet: its newest
+  pre-release is offered and installed.
+- **A stable release still wins.** As soon as one has a package for the architecture, the
+  newest stable release is offered, even when a newer pre-release exists. The key does not
+  ship betas to users of a released addon.
+- The Addons page marks a pre-release, offered or installed, with a pill (*Beta*, *RC*,
+  *Alpha*, else *Pre-release*). A version of major 0 carries *Beta* as well.
 
 **What a confined addon may not declare** (since `1.0.0-dev.29`): the capabilities that are root
 in effect, `CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_SYS_RAWIO`, `CAP_SYS_PTRACE`,
@@ -399,12 +523,18 @@ addon that truly needs one of them runs as root: `root: true` in the manifest, o
 choice on the Services page, shown as *root (unsafe)*. A root addon may declare any of them.
 
 **The catalogue** is one JSON file in the occulited repository,
-[`catalog/catalog.json`](https://github.com/hobbyquaker/occulited/blob/master/catalog/catalog.json)
-([catalog-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/catalog-format.md)).
+[`catalog/catalog.json`](https://github.com/openccu-lite/occulited/blob/master/catalog/catalog.json)
+([catalog-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md)).
 It only says **where** each addon's manifest is: `{"git": "<repository>", "manifest": "<path of
 openccu-lite.json in it>"}`, plus `untested: true` for an addon nobody has tried on openccu-lite
 yet. To be listed, open a pull request with one entry. For an addon whose author ships no
 manifest, the catalogue maintainers keep an adapter manifest under `catalog/manifests/<id>.json`.
+
+**Tags are the catalogue's, not the addon's** (from `2.0.0`). Each entry carries one or more
+`tags` out of a fixed list in
+[catalog-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md),
+and the Addons page filters by them. The catalogue maintainers set them; propose yours in the
+pull request that lists the addon. A manifest has no tag key.
 
 The image carries a copy of the catalogue. **Nothing is fetched until the user asks**: *Check for
 updates* on the Addons page reads the catalogue, every entry's manifest at its latest release tag,
@@ -564,6 +694,15 @@ Each refusal is a journal line that names the addon. What follows for an addon:
     Follow them if you can.
   - A page that forbids framing (`X-Frame-Options`, `frame-ancestors`) is opened in a new tab
     instead.
+- **The whole window** (`ui.fullscreen`, images after `1.0.0-dev.44`). A frontend that brings a
+  header and a menu of its own **and offers its own way back to the system** (a link to `/`)
+  may declare `fullscreen: true`.
+  - The flag only makes the choice available. The user switches it on per addon on the
+    Settings page; it is off until then.
+  - Switched on, the shell shows the frontend without its top bar, and the frame fills the
+    window. The shell adds no way back of its own, so declare the flag only when every page of
+    the frontend has one.
+  - The settings page and an addon opened in a new tab are not affected.
 - The icon and logo the Addons page, the menu and the tab bar show come from the manifest's `ui`
   block.
 
@@ -575,7 +714,7 @@ Each refusal is a journal line that names the addon. What follows for an addon:
   proxy ports (2001, 2010, 9292, their TLS twins) exist only when the user switches classic RPC
   on for the LAN; clients off the system use lite-rpc.
 - **lite-rpc**, `/api/rpc/v1` (the lite-rpc section of
-  [system-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md)): the
+  [system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md)): the
   interface processes through the system's web server with a token, for a program on or off the
   system.
   - Calls: `POST /xmlrpc/{interface}` (XML-RPC) or `POST /json/{interface}` (JSON-RPC 2.0).
@@ -607,10 +746,10 @@ Each refusal is a journal line that names the addon. What follows for an addon:
     numeric ids.
   - **Rooms and functions** are path trees (`room/eg/wohnzimmer`).
   - The API is frozen for version 1. The full reference is
-    [meta-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-api.md), the
-    document format [meta-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-format.md),
+    [meta-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md), the
+    document format [meta-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-format.md),
     and the mapping from ReGa
-    [porting-from-rega.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/porting-from-rega.md).
+    [porting-from-rega.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md).
 - **Credentials**, sent as `Authorization: Bearer …`:
   - `/usr/local/etc/occulite/local-token` is readable by every addon and has scope `meta:read`
     only;
@@ -628,16 +767,16 @@ Each refusal is a journal line that names the addon. What follows for an addon:
   `logs:read`, `system:write`, `addons:write`, `led`, and for lite-rpc `rpc:read`,
   `rpc:operate`, `rpc:configure`, `rpc:admin`.
 - **System API**, `/api/system/v1`
-  ([system-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md)).
+  ([system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md)).
   Useful routes: the journal of your unit (`GET /log?unit=addon-<id>`, scope `logs:read`), the
   addon list, and the status LED.
-- **For Node.js: [occulite-client](https://github.com/hobbyquaker/occulite-client)**
+- **For Node.js: [occulite-client](https://github.com/openccu-lite/occulite-client)**
   ([npm](https://www.npmjs.com/package/occulite-client), 0.2.0, no runtime dependencies, ESM,
   and `require()` works on Node 20.19 and later). One client for lite-rpc's calls and event stream, the state store, the
   history, the metadata API and client pairing, with the reconnect, resume and resync handling
   built in, and a probe that tells openccu-lite, a CCU and an unreachable system apart. It does
   not speak to a CCU: keep homematic-xmlrpc, binrpc and homematic-rega for that path. Its
-  [porting guide](https://github.com/hobbyquaker/occulite-client/blob/main/docs/porting.md)
+  [porting guide](https://github.com/openccu-lite/occulite-client/blob/main/docs/porting.md)
   shows how one program offers both, with hm2mqtt.js as the worked example.
 
 **Gone, with no emulation:**
@@ -680,7 +819,9 @@ Each refusal is a journal line that names the addon. What follows for an addon:
   - Declared ports appear as switches, closed until the user opens them.
   - A confined addon cannot change the firewall. Show the state if you like, and tell the user
     where to open the port.
-  - The user's own rules may name port ranges and UDP; a manifest declares single ports.
+  - A manifest declares single ports or ranges, each with its protocol
+    ([above](#the-manifest-and-the-catalogue)). mDNS (UDP 5353 from the local networks) is
+    open on every system and needs no declaration.
 - **monit and cron.** There is no monit; systemd tracks the unit. crond reads
   `/usr/local/crontabs/root` and runs as root, so keep scheduling inside the addon.
 - **Updates.** Installs and updates go through the catalogue, which runs your own

@@ -2,9 +2,9 @@
 
 *For addon maintainers. Open your coding agent (Claude Code, Codex, Copilot agent mode, …) in
 your addon's repository and paste everything below the line. Replace `<ADDON>` and `<ID>`
-(the name of the rc.d script). Written for openccu-lite `1.0.0-dev.28` and what landed up to the
-end of September 2026; check [chapter 11](../docs/11-openccu-lite.md) for changes before you use
-it.*
+(the name of the rc.d script). Written for openccu-lite `2.0.2` and what landed up to
+`2.1.0-dev.2` (December 2026); check [chapter 11](../docs/11-openccu-lite.md) for changes
+before you use it.*
 
 ---
 
@@ -25,17 +25,17 @@ Read these in full before changing anything:
 3. [docs/12-porting-to-openccu-lite.md](https://github.com/homematic-community/ccu-addon-howto/blob/master/docs/12-porting-to-openccu-lite.md): the porting checklist. **Follow it step by step.**
 4. [templates/lib/session.tcl](https://github.com/homematic-community/ccu-addon-howto/blob/master/templates/lib/session.tcl): the session check with the openccu-lite header path.
 
-The openccu-lite project itself is https://github.com/hobbyquaker/openccu-lite; its system
-service is https://github.com/hobbyquaker/occulited. The normative references, read the ones
+The openccu-lite project itself is https://github.com/openccu-lite/openccu-lite; its system
+service is https://github.com/openccu-lite/occulited. The normative references, read the ones
 that apply:
 
-- the manifest: https://github.com/hobbyquaker/occulited/blob/master/docs/manifest-format.md and
+- the manifest: https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md and
   its schema `docs/manifest.schema.json` beside it;
-- the catalogue: https://github.com/hobbyquaker/occulited/blob/master/docs/catalog-format.md;
-- the metadata API: https://github.com/hobbyquaker/occulited/blob/master/docs/meta-api.md;
-- the system and auth APIs: https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md;
+- the catalogue: https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md;
+- the metadata API: https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md;
+- the system and auth APIs: https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md;
 - the ReGa mapping, and what has no replacement:
-  https://github.com/hobbyquaker/openccu-lite/blob/main/docs/porting-from-rega.md.
+  https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md.
 
 Then read this repository: its `AGENTS.md`/`CLAUDE.md` if any, the build scripts,
 `update_script`, the rc.d script, the CGIs and the daemon's start code.
@@ -79,7 +79,9 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
    - The package version must equal the release tag.
    - Put `openccu-lite.json` at the root of the tarball, beside `update_script` (step 12). It
      replaces the `openccu-lite.ok` marker.
-   - Refuse a wrong architecture with exit 13.
+   - Refuse a wrong architecture with exit 13, and print why before the exit: openccu-lite
+     shows a failing `update_script`'s last lines. From `2.0.0` it also refuses a package whose
+     programs are all for another architecture before any of its code runs.
    - `.nobackup` only in program directories, never in settings or data: after a restore
      openccu-lite does not start an addon whose tagged program directories are empty, and offers
      a reinstall.
@@ -120,7 +122,9 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
    - List every path the daemon, the CGIs and the helper scripts write or read outside the
      addon directory, every port, every device and every root-only operation.
    - Fix each one in code, or put it in the manifest's `runtime` block (`data_dirs`, `paths`,
-     `groups`, `capabilities`, `ports` + `port_info`, `needs`, `note`; `daemon: true` when
+     `groups`, `capabilities`, `ports` + `port_info` (`to` for a range; ports below 32768),
+     `needs`, `bin` for command-line tools instead of a profile snippet, `note` for the user
+     and `technical` for the detail; `daemon: true` when
      `start` leaves a process running; `start: "early"` only when the addon retries within
      seconds and logs no errors while it waits, see chapter 11's list). A block with only
      `needs`/`start` still counts as undeclared.
@@ -158,7 +162,7 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
    - No code may assume `/var/log/messages` exists.
 9. **Metadata** (only for reader/writer addons). Add a second provider next to the ReGa one, as
    described in chapter 12, step 8. For Node.js, build it on the npm package `occulite-client`
-   (https://github.com/hobbyquaker/occulite-client, read its `docs/porting.md` first), loaded
+   (https://github.com/openccu-lite/occulite-client, read its `docs/porting.md` first), loaded
    lazily in the openccu-lite code path; keep the CCU libraries for the CCU path:
    - version probe, `/snapshot`, `/events/sse?since=`;
    - local token for reads, `meta:write` for writes; off the system a token option or client
@@ -180,14 +184,21 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
       that updates come from the system's Addons page.
     - A changelog entry (minor version).
 12. **Manifest and catalogue.** Write `openccu-lite.json` where the packaging copies it to the
-    root of the tarball: `format`, `id`, names and descriptions (de/en), homepage, licence,
-    `release` (repository and asset pattern), `requires.architectures`, `ui` (icon, logo,
-    `settings_url` if needed, `session_header: true` once step 6 ships) and the full `runtime`
-    block, with a reason per key in its `note`. Start from the handbook's
+    root of the tarball: `format`, `id`, names, summaries (one line, at most 80 characters) and
+    descriptions (de/en), homepage, licence, `changelog` if the release pages carry no notes,
+    `release` (repository and asset pattern; `prerelease: true` only while there is no stable
+    release), `requires.architectures` (every architecture built, the same in every package),
+    `requires.lite` only when the addon is of no use without a feature (the first build that
+    has it), `ui` (icon and logo as paths from the package root, the files kept at the same
+    paths beside the manifest in the repository; `settings_url` if needed; `session_header:
+    true` once step 6 ships; `fullscreen: true` only when every page offers its own way back to
+    the system) and the full `runtime` block, with the user's reason in its `note` and the
+    technical account in `technical`. Start from the handbook's
     `templates/openccu-lite.json`. Validate it against `manifest.schema.json` (JSON Schema 2020-12:
     `npx ajv-cli validate --spec=draft2020 -s manifest.schema.json -d openccu-lite.json`). Draft
-    the catalogue entry `{"git": "<repository>", "manifest": "<path of openccu-lite.json>"}` for
-    the maintainer, who opens the pull request against occulited's `catalog/catalog.json`.
+    the catalogue entry `{"git": "<repository>", "manifest": "<path of openccu-lite.json>"}`,
+    with the `tags` you propose from the list in occulited's `docs/catalog-format.md`, for the
+    maintainer, who opens the pull request against occulited's `catalog/catalog.json`.
 
 ## How to verify on a system
 

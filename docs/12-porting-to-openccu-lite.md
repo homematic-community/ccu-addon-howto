@@ -1,7 +1,7 @@
 # 12 Porting an addon to openccu-lite
 
 This is the checklist for making an existing CCU3 / OpenCCU addon run on
-[openccu-lite](https://github.com/hobbyquaker/openccu-lite). [11](11-openccu-lite.md) has the
+[openccu-lite](https://github.com/openccu-lite/openccu-lite). [11](11-openccu-lite.md) has the
 background. [templates/PORTING-PROMPT.md](../templates/PORTING-PROMPT.md) is this chapter as a
 prompt for a coding agent.
 
@@ -31,6 +31,10 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
   - An `armv7l` asset is never chosen on openccu-lite: its ARM images are 64-bit.
   - Build native `.node` modules per architecture. The system disables an addon whose programs
     cannot run on it.
+  - From `2.0.0` the system refuses a package whose programs are all for another architecture
+    before any of its code runs, and names the package to take instead from the manifest's
+    `release` pattern and `version` ([11](11-openccu-lite.md#installation-and-the-generated-unit)).
+    Keep your own check in `update_script` for the classic firmwares.
 - **The version inside the package must equal the release tag.** Otherwise the system offers the
   same update forever.
 - **A pure shell, Tcl or JS addon** needs one package and no ELF work.
@@ -50,6 +54,9 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
 
 - **Leave the CCU logic alone** ([02](02-package-and-install.md)): `update_script` still runs as
   root with `HM-RASPBERRYMATIC`.
+- **Say why before a failing exit.** openccu-lite shows the last 20 lines of a failing script's
+  output (stdout and stderr) with the failed install; the classic firmwares discard them, so
+  `logger` the same line there.
 - **Create the directories your daemon writes to** inside `/usr/local/addons/<id>/`. You can also
   use `/usr/local/etc/config/addons/<id>/`, but create it yourself: older images fail the unit
   when it is missing. A confined daemon cannot create anything outside its paths.
@@ -209,24 +216,39 @@ Aim for no `root`. Test with the addon confined: that is the default for every n
 ## Step 7: the manifest and the catalogue entry
 
 Write `openccu-lite.json` ([11](11-openccu-lite.md#the-manifest-and-the-catalogue), the format in
-[manifest-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest-format.md);
+[manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md);
 [templates/openccu-lite.json](../templates/openccu-lite.json) is a working one) and have your
 packaging copy it to the root of the tarball, beside `update_script`:
 
-- `format`, `id` (the rc.d name), `name` and `description` in German and English, `homepage`,
-  `licence`;
+- `format`, `id` (the rc.d name), `name`, `summary` (one line of at most 80 characters: what
+  the addon does) and `description` in German and English, `homepage`, `licence`, and
+  `changelog` if your GitHub release pages do not carry the notes;
 - `release`: the GitHub repository and the asset pattern with `{arch}` and `{version}`;
-- `requires.architectures`;
-- `ui`: `icon` and `logo` inside the package, `settings_url` if needed, `session_header: true`
-  once step 5 shipped, `own_updater` if you keep an updater;
+  `prerelease: true` only while the project has no stable release. Tag betas `-beta.N` or
+  `-rc.N`;
+- `requires.architectures`: every architecture you build for, the same list in every package;
+- `requires.lite` only when the addon is of no use without a feature: name the first build that
+  has it (`1.2.1`, say), because a system on a pre-release of a version does
+  not meet that version;
+- `ui`: `icon` and `logo` as paths from the package root, with the files kept at the same paths
+  beside the manifest in your repository; `settings_url` if needed; `session_header: true`
+  once step 5 shipped; `own_updater` if you keep an updater; `fullscreen: true` only when every
+  page of the frontend offers its own way back to the system;
 - **the `runtime` block**: `needs`, `start: "early"` only when the addon retries within seconds
   without error lines, `daemon: true` when `start` leaves a process running (leave it out for an
-  addon that only prepares things), `ports` with `port_info`, `data_dirs`, `paths`, `groups`,
-  `capabilities`, `api_scopes`, and a `note` saying why and what the addon contacts outside the
-  system. Leave `root` out unless there is no other way.
+  addon that only prepares things), `ports` with `port_info` (a range with `to` for a daemon
+  whose port the user picks; ports below 32768), `data_dirs`, `paths`, `groups`,
+  `capabilities`, `api_scopes`, `bin` for command-line tools, a `note` for the user (why the
+  addon needs what it declares) and `technical` for the detail (what it reads, opens and
+  contacts outside the system). Leave `root` out unless there is no other way.
+
+**Command-line tools.** An addon that shipped a `/etc/profile.d` hack, or told users to
+`export PATH=…`, declares `runtime.bin` instead and writes no profile snippet. Nothing may
+write into that directory at runtime, and a tool whose name the system has too is never found
+by its bare name ([11](11-openccu-lite.md#the-manifest-and-the-catalogue)).
 
 Validate it with
-[manifest.schema.json](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest.schema.json)
+[manifest.schema.json](https://github.com/openccu-lite/occulited/blob/master/docs/manifest.schema.json)
 (`npx ajv-cli validate --spec=draft2020 -s manifest.schema.json -d openccu-lite.json`; the schema
 is JSON Schema 2020-12, and without `--spec=draft2020` ajv refuses the schema itself). An addon
 without a `runtime` block is shown as "undeclared", and so is one whose block says only `needs`
@@ -239,17 +261,18 @@ logs no warning while the interfaces are not up yet, and does not take a missing
 for a CCU.
 
 To be listed in the catalogue, open a pull request against
-[occulited's `catalog/catalog.json`](https://github.com/hobbyquaker/occulited/blob/master/catalog/catalog.json)
+[occulited's `catalog/catalog.json`](https://github.com/openccu-lite/occulited/blob/master/catalog/catalog.json)
 with one entry: `{"git": "<your repository>", "manifest": "<path of openccu-lite.json in it>"}`
-([catalog-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/catalog-format.md)).
+plus the `tags` you propose from the catalogue's list
+([catalog-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md)).
 The system reads the manifest at your latest release tag, so release once after adding it.
 
 ## Step 8: names, rooms and functions (metadata addons only)
 
 Keep the ReGa provider and add a second one with the **same public surface**. For a Node.js
 addon that is: keep your CCU path (homematic-xmlrpc, binrpc, homematic-rega) and add an
-openccu-lite backend on [occulite-client](https://github.com/hobbyquaker/occulite-client); its
-[porting guide](https://github.com/hobbyquaker/occulite-client/blob/main/docs/porting.md) walks
+openccu-lite backend on [occulite-client](https://github.com/openccu-lite/occulite-client); its
+[porting guide](https://github.com/openccu-lite/occulite-client/blob/main/docs/porting.md) walks
 through it with hm2mqtt.js. Load it lazily, in the code path that found openccu-lite, so a CCU
 never loads it. The points below are what such a backend does, in any language:
 
@@ -280,11 +303,11 @@ never loads it. The points below are what such a backend does, in any language:
    configuration, log one line on openccu-lite ("not available on this system"), and are
    documented as CCU-only.
 
-The full API reference is [meta-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-api.md)
+The full API reference is [meta-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md)
 in the occulited repository, the mapping from ReGa and what has no replacement are
-[porting-from-rega.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/porting-from-rega.md)
+[porting-from-rega.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md)
 in the openccu-lite repository, and occulited's
-[`fixtures/`](https://github.com/hobbyquaker/occulited/tree/master/fixtures) are the conformance
+[`fixtures/`](https://github.com/openccu-lite/occulited/tree/master/fixtures) are the conformance
 corpus to test a reader against.
 
 ## Step 9: test
@@ -317,7 +340,7 @@ Add an "openccu-lite" section to your README:
 
 - what works;
 - what does not (ReGa features);
-- which ports the user must open;
+- which ports the user must open (a range, for a daemon whose port the user picks);
 - where the token comes from (metadata addons);
 - that updates come from the system's Addons page.
 

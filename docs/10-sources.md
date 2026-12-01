@@ -34,67 +34,67 @@ Repository: [eq-3/occu](https://github.com/eq-3/occu), the published parts of th
 
 ## openccu-lite
 
-Repositories: [hobbyquaker/openccu-lite](https://github.com/hobbyquaker/openccu-lite) (the
-firmware, branch `main`) and [hobbyquaker/occulited](https://github.com/hobbyquaker/occulited)
+Repositories: [openccu-lite/openccu-lite](https://github.com/openccu-lite/openccu-lite) (the
+firmware, branch `main`) and [openccu-lite/occulited](https://github.com/openccu-lite/occulited)
 (its system service, branch `master`). Chapters [11](11-openccu-lite.md) and
 [12](12-porting-to-openccu-lite.md) were first read from their sources in September 2026
 (`1.0.0-dev.1`) and checked on an x86_64 OVA and a Raspberry Pi 4, then re-read against the first
-public release [`v1.0.0-dev.28`](https://github.com/hobbyquaker/openccu-lite/releases) (occulited
+public release [`v1.0.0-dev.28`](https://github.com/openccu-lite/openccu-lite/releases) (occulited
 `570f283`):
 
 - the addon unit generator,
-  [`occu-addons`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/lib/systemd/system-generators/occu-addons),
+  [`occu-addons`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/lib/systemd/system-generators/occu-addons),
   the rc.d wrapper
-  [`addon-rc-wrapper`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/libexec/occu/addon-rc-wrapper)
+  [`addon-rc-wrapper`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/libexec/occu/addon-rc-wrapper)
   and the boot `init` pass
-  [`lite-init-addons`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/libexec/occu/lite-init-addons),
+  [`lite-init-addons`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/usr/libexec/occu/lite-init-addons),
   and, in the images after `1.0.0-dev.30`, the restore check `lite-addon-payload` beside them and
   the `usbstorage` owner of FAT, exFAT and NTFS sticks in
-  [`usbmount.conf`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/overlay/lite/etc/usbmount/usbmount.conf);
+  [`usbmount.conf`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/etc/usbmount/usbmount.conf);
 - occulited's addon scripts: `info` and `uninstall` as the addon user and what the system removes
   after an uninstall (`internal/system/services.go`, `internal/system/addons.go`); for
   `1.0.0-dev.37` the policy files' removal, the `{ok, output, system_removed}` answer, the
   `addon-install` journal lines and the uid registry (`internal/system/addonuids.go`), as
-  [`docs/system-api.md`](https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md)'s
+  [`docs/system-api.md`](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md)'s
   `POST /addons/{id}/uninstall` row documents them;
 - occulited's addon policy (the confinement drop-in, `internal/system/addonpolicy.go`), its CGI
   runner and static file server, the lighttpd fragment check (`internal/system/lighttpdropin.go`),
   the ReGa and ELF scans, and the menu parser;
 - the lighttpd session gate, and the fork's lighttpd patch that takes a POST without
   `Content-Length` as an empty body
-  ([`board/lite/patches/lighttpd/`](https://github.com/hobbyquaker/openccu-lite/tree/main/buildroot-external/board/lite/patches/lighttpd));
+  ([`board/lite/patches/lighttpd/`](https://github.com/openccu-lite/openccu-lite/tree/main/buildroot-external/board/lite/patches/lighttpd));
 - the `tclrega.so` shim;
-- the manifest: [manifest-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest-format.md),
-  [manifest.schema.json](https://github.com/hobbyquaker/occulited/blob/master/docs/manifest.schema.json),
+- the manifest: [manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md),
+  [manifest.schema.json](https://github.com/openccu-lite/occulited/blob/master/docs/manifest.schema.json),
   `internal/manifest`;
-- the catalogue: [catalog-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/catalog-format.md),
-  [catalog/catalog.json](https://github.com/hobbyquaker/occulited/blob/master/catalog/catalog.json);
-- the metadata API: [meta-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-api.md),
-  [meta-format.md](https://github.com/hobbyquaker/occulited/blob/master/docs/meta-format.md) and the
-  conformance corpus [fixtures/](https://github.com/hobbyquaker/occulited/tree/master/fixtures);
+- the catalogue: [catalog-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md),
+  [catalog/catalog.json](https://github.com/openccu-lite/occulited/blob/master/catalog/catalog.json);
+- the metadata API: [meta-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md),
+  [meta-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-format.md) and the
+  conformance corpus [fixtures/](https://github.com/openccu-lite/occulited/tree/master/fixtures);
 - the system and auth APIs, lite-rpc, the addon CGIs and the embedding contract:
-  [system-api.md](https://github.com/hobbyquaker/occulited/blob/master/docs/system-api.md);
-- the firmware's user documents: [addons.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/addons.md),
-  [porting-from-rega.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/porting-from-rega.md),
-  [PORTING-PROMPT.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/PORTING-PROMPT.md)
-  (the metadata porting prompt), [security.md](https://github.com/hobbyquaker/openccu-lite/blob/main/docs/security.md).
+  [system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md);
+- the firmware's user documents: [addons.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/addons.md),
+  [porting-from-rega.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/porting-from-rega.md),
+  [PORTING-PROMPT.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/PORTING-PROMPT.md)
+  (the metadata porting prompt), [security.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/security.md).
 - where `init` and `start` run, and what a daemon started in `init` does: measured on
   `1.0.0-dev.12` (a root addon whose script starts its daemon in `init`: the daemon in
   `occu-init-addons.service` as root, its own unit `active (exited)`) and `1.0.0-dev.32` (the same
   script shape confined, with systemd's left-over process warning, and as root, where the unit
   never started the daemon); the boot pass and the generated `ExecStartPre` in the generator and
   `lite-init-addons` above.
-- the Node.js client [occulite-client](https://github.com/hobbyquaker/occulite-client) 0.2.0: its
-  README and [docs/porting.md](https://github.com/hobbyquaker/occulite-client/blob/main/docs/porting.md)
+- the Node.js client [occulite-client](https://github.com/openccu-lite/occulite-client) 0.2.0: its
+  README and [docs/porting.md](https://github.com/openccu-lite/occulite-client/blob/main/docs/porting.md)
   (offering both paths, credentials and pairing, detection, CommonJS).
 - the openccu-lite column of the table in [01](01-platforms.md): the release's build configuration
-  ([`buildroot-external/configs/`](https://github.com/hobbyquaker/openccu-lite/tree/main/buildroot-external/configs),
+  ([`buildroot-external/configs/`](https://github.com/openccu-lite/openccu-lite/tree/main/buildroot-external/configs),
   the `/VERSION` lines in
-  [`board/lite/post-build.sh`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/board/lite/post-build.sh),
+  [`board/lite/post-build.sh`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/board/lite/post-build.sh),
   the USB mount points in
-  [`overlay/lite/etc/usbmount/usbmount.conf`](https://github.com/hobbyquaker/openccu-lite/blob/main/buildroot-external/overlay/lite/etc/usbmount/usbmount.conf)),
+  [`overlay/lite/etc/usbmount/usbmount.conf`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/etc/usbmount/usbmount.conf)),
   the CycloneDX SBOMs published with
-  [`v1.0.0-dev.28`](https://github.com/hobbyquaker/openccu-lite/releases/tag/v1.0.0-dev.28)
+  [`v1.0.0-dev.28`](https://github.com/openccu-lite/openccu-lite/releases/tag/v1.0.0-dev.28)
   (glibc 2.44, busybox 1.38.0, Tcl 8.6.15, tcllib 1.21), and the install job in system-api.md.
 
 Ported addons that show the result:

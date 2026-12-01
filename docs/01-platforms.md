@@ -3,7 +3,7 @@
 An addon runs on a Buildroot-based embedded Linux with busybox. There is no package manager, no
 compiler, no sudo; on the CCU3 firmware and OpenCCU everything runs as root. Two firmware families
 matter today, plus a third that is built from the second:
-[openccu-lite](https://github.com/hobbyquaker/openccu-lite) is OpenCCU without ReGaHSS and the
+[openccu-lite](https://github.com/openccu-lite/openccu-lite) is OpenCCU without ReGaHSS and the
 WebUI, with systemd, and runs each addon as its own user by default ([11](11-openccu-lite.md)).
 
 | | Original CCU3 firmware (eQ-3) | OpenCCU (formerly RaspberryMatic) | openccu-lite |

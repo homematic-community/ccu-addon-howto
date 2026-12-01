@@ -1,6 +1,6 @@
 # ccu-addon-howto
 
-> How to build addons ("Zusatzsoftware") for the Homematic CCU3, OpenCCU (formerly RaspberryMatic) and [openccu-lite](https://github.com/hobbyquaker/openccu-lite), for humans and for AI coding agents.
+> How to build addons ("Zusatzsoftware") for the Homematic CCU3, OpenCCU (formerly RaspberryMatic) and [openccu-lite](https://github.com/openccu-lite/openccu-lite), for humans and for AI coding agents.
 
 **Status 2026-09: rewritten from scratch in English.** Everything in here was verified on real
 systems (original eQ-3 CCU3 firmware 3.89.8 on CCU3 hardware, OpenCCU 3.89.8 on x86_64 and on a
