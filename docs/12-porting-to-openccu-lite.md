@@ -44,6 +44,12 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
   "runs without ReGa", so the ReGa scan does not disable your addon after a switch although your
   CCU code path is still in it. Without a manifest, the empty marker file `openccu-lite.ok` in
   `/usr/local/addons/<id>/` says the same.
+  Ship it in every package, older branches included: a package without one drops what the
+  version before declared.
+- **One name for all three:** the rc.d entry, `/usr/local/addons/<id>` and
+  `/usr/local/etc/config/addons/<id>`. After a switch the system removes a configuration
+  directory that no installed addon seems to own. Keep an `hm_addons.cfg` entry and an addon
+  directory, so the addon is not taken for a bare rc.d script that came from the CCU.
 - **No systemd unit files, no `.service` in the package.** They are ignored.
 - **`.nobackup` on program directories only** ([06](06-system-integration.md)), never on the ones with
   settings or data. After a restore, openccu-lite does not start an addon whose tagged program
@@ -83,6 +89,11 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
 
   `WAS_RUNNING` is asked before the update's stop ([02](02-package-and-install.md), step 4; the
   whole block is in [templates/update_script](../templates/update_script)).
+- **Exit codes.** Keep 10 on a fresh install and 0 on an update
+  ([02](02-package-and-install.md)). From openccu-lite `2.0.0` a new addon is started right
+  after a fresh install that ends with 10, without a reboot. An update that ends with 10 is
+  not started again and the user is asked to reboot, so return 0 there. An addon for
+  openccu-lite only exits 0 in both cases.
 - **`Config-Url`.** If your `Config-Url` is not your settings page, write the right one on
   openccu-lite (the same rule), or name it in the manifest's `ui.settings_url`.
 - **`ln -sf` over `rc.d/<id>`** is fine: the system adopts the new script again.
@@ -112,8 +123,15 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
 - **The daemon starts in `start`, never in `init`.** A script that starts it in `init` and
   answers `start` with *use init to start* leaves a root addon's daemon outside its unit (the
   boot pass's `init` runs as root elsewhere) and a confined addon's as a left-over process in its
-  unit; [chapter 11](11-openccu-lite.md) says what follows. Move the start into `start`, or
-  branch on `/proc/self/cgroup` naming `addon-<id>.service` if the CCU behaviour must stay.
+  unit; [chapter 11](11-openccu-lite.md) says what follows. A script that runs the same start
+  function for `init` and `start` has the same problem: inside the unit `init` starts the
+  daemon and `start` finds it *already running*, at every start. Move the start into `start`
+  alone, or branch on `/proc/self/cgroup` naming `addon-<id>.service` if the CCU behaviour
+  must stay.
+- **A daemon that can hang** may ask for systemd's watchdog with `runtime.watchdog_seconds`
+  (from `2.1.0-dev.0`): it pings `$NOTIFY_SOCKET` from its main loop and is killed and started
+  again when the pings stop. Keep the environment between `start` and the daemon, and ignore
+  `WATCHDOG_PID` ([chapter 11](11-openccu-lite.md#installation-and-the-generated-unit)).
 - **Keep the daemon's stdout and stderr** instead of sending them to `/dev/null`: inside the
   unit they are its journal.
 - **`uninstall`** runs as the addon user when the addon is confined, as root otherwise. Remove
@@ -124,13 +142,22 @@ grep -rnE 'dom\.(GetObject|CreateObject|DeleteObject)|rega_script|tclrega|:8181|
   reinstall starts from the package's manifest and inherits no policy; the addon's uid is kept
   for a reinstall. The API answers `{ok, output, system_removed}` (your output unchanged, then
   what the system removed), and `journalctl -t addon-install` shows the same after your
-  script's lines. A step that needs root has no place here: `stop` runs as the addon user too,
+  script's lines. On openccu-lite skip the `hm_addons.cfg` call and the removal of the rc.d
+  entry, the www link and the addon directory itself (all refused for the addon user), and
+  empty the addon directory instead. Remove state that must not come back with a reinstall (a
+  switch, a pairing): the configuration directory is kept. Exit 0 when the removal worked: a
+  disabled addon whose `uninstall` fails is removed by force, its whole addon directory
+  included, so data that must survive belongs in the configuration or data directory.
+  A step that needs root has no place here: `stop` runs as the addon user too,
   and `update_script` is the only root step an addon has - so do not leave anything outside your
   tree that only root can remove, or name it in your README
   ([chapter 11](11-openccu-lite.md#installation-and-the-generated-unit)).
 - **Wait for the network after boot, CCU3 only.** Skip the wait on openccu-lite: the unit
   already starts after the network, and after the radio daemons unless the manifest says
   otherwise (`needs`, `start`).
+- **Cope with the interfaces that exist.** `needs` only orders the start; no addon unit starts
+  an interface process. A system may run `rfd` alone, `HMIPServer` alone or both. With a start
+  delay the user set, `start` (and a confined addon's `init`) runs later than on a CCU.
 - **Don't raise `oom_score_adj` by writing to `/proc`.** A confined user may not write it; the
   unit already sets 100. Guard the write, or skip it on openccu-lite.
 
@@ -327,11 +354,12 @@ corpus to test a reader against.
   - a request with a forged `X-Occulite-Session` header from another host must fail;
   - an update over the previous release, with user data kept;
   - a reboot;
-  - with `start: "early"`: `systemctl stop rfd hmipserver; systemctl restart
-    --job-mode=ignore-requirements addon-<id>`, then start them again; the journal shows retries
-    as info and no warning;
-  - uninstall;
-  - an OpenCCU backup restored onto openccu-lite with your addon in it.
+  - with `start: "early"`: `systemctl stop rfd hmipserver; systemctl restart addon-<id>`, then
+    start them again; the journal shows retries as info and no warning;
+  - uninstall, and a reinstall after it: nothing of the old state is in force that should not
+    be;
+  - an OpenCCU backup with your addon in it **imported** into openccu-lite (the Backup page,
+    the group of the addons).
 - **Report** what you verified on which system, and what only passed in the container.
 
 ## Step 10: document

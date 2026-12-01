@@ -78,7 +78,9 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
      with the architecture in the file name and a `.sha256` sibling.
    - The package version must equal the release tag.
    - Put `openccu-lite.json` at the root of the tarball, beside `update_script` (step 12). It
-     replaces the `openccu-lite.ok` marker.
+     replaces the `openccu-lite.ok` marker. Ship it in every package, older branches included.
+   - Use one name for the rc.d entry, `/usr/local/addons/<ID>` and
+     `/usr/local/etc/config/addons/<ID>`, and keep an `hm_addons.cfg` entry.
    - Refuse a wrong architecture with exit 13, and print why before the exit: openccu-lite
      shows a failing `update_script`'s last lines. From `2.0.0` it also refuses a package whose
      programs are all for another architecture before any of its code runs.
@@ -87,7 +89,8 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
      a reinstall.
 3. **`update_script`.**
    - Create every directory the daemon writes to.
-   - Keep the CCU start logic.
+   - Keep the CCU start logic, and the exit codes: 10 on a fresh install, 0 on an update. Never
+     10 on an update: openccu-lite then leaves the addon stopped and asks for a reboot.
    - On openccu-lite, optionally start through `systemctl start addon-<ID>.service`.
    - Write the right `Config-Url` (or name the settings page in `ui.settings_url`).
    - Don't touch the firewall.
@@ -108,14 +111,23 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
      the rc.d entry, the www link, the emptied directories and (since `1.0.0-dev.37`) the
      addon's policy files afterwards, so a reinstall starts from the package's manifest; the
      addon's uid is kept. Nothing an addon leaves outside its tree is removed by anyone: do not
-     create such things, or name them in the README.
+     create such things, or name them in the README. On openccu-lite, skip the `hm_addons.cfg`
+     call and the removal of the rc.d entry, the www link and the addon directory itself, and
+     empty the addon directory instead. Remove state that must not come back with a reinstall.
+     Exit 0 when the removal worked.
    - `info` and `init` of a confined addon run as the addon user too (`init` inside the unit,
      right before `start`): neither may need root. Answer `init` with nothing if unused.
    - The daemon starts in `start`, never in `init`: `init` only prepares. A root addon's `init`
      runs at boot outside its unit, a confined addon's right before `start` inside it, so a
      daemon started there escapes the unit or is left over in it. If the CCU behaviour (start in
      `init`, *use init to start*) must stay, branch on `/proc/self/cgroup` naming
-     `addon-<ID>.service`.
+     `addon-<ID>.service`. A script that runs the same start function for `init` and `start`
+     needs the same change.
+   - `needs` only orders the start; no addon unit starts an interface process. The addon copes
+     with `rfd` alone, `HMIPServer` alone or both.
+   - Optional, from `2.1.0-dev.0`: `runtime.watchdog_seconds` for a daemon that can hang. It
+     then pings `$NOTIFY_SOCKET` with `WATCHDOG=1` from its main loop; the environment must
+     reach the daemon, and `WATCHDOG_PID` is ignored (chapter 11).
    - Do not send the daemon's stdout and stderr to `/dev/null`: inside the unit they go to the
      journal.
 5. **Confinement.**
@@ -212,7 +224,8 @@ If the maintainer has an openccu-lite system, give them this checklist; do not c
 - a forged `X-Occulite-Session` header from another host is refused;
 - update over the previous release, with user data kept;
 - a reboot;
-- uninstall;
+- uninstall, then a reinstall;
+- an OpenCCU backup with the addon in it, imported on the Backup page;
 - the same package on a CCU3 and on OpenCCU, unchanged behaviour.
 
 ## Report

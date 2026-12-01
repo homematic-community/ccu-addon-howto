@@ -86,6 +86,52 @@ In both cases "disabled" means the rc.d script loses its executable bit. The use
 addon back on. An addon disabled for its binaries and known to the catalogue gets a *Reinstall
 from the catalogue* button.
 
+**While an addon is disabled, its `info` is not run**: the script has no executable bit. The
+Addons page shows the name and the version from the stored manifest; without one, the version
+from the first line of a `VERSION` file in the addon's directory
+([07](07-updates-and-releases.md)) and the name from `hm_addons.cfg`. An addon with neither
+shows its id. A disabled addon can be uninstalled all the same
+([below](#installation-and-the-generated-unit)).
+
+**Every executable in `rc.d/` comes along as an addon**, a user's own script included, one with
+no addon directory and no `hm_addons.cfg` entry. It gets a unit and is started as root. Scripts
+written for the CCU3's kernel and BusyBox mostly fail here. The Addons page marks such an entry
+*came from the CCU*, shows the failed unit's last log line and offers *Remove the rc.d entry*.
+So give your addon its own directory and an `hm_addons.cfg` entry, and it is not taken for a
+bare script.
+
+**Remnants are removed once.** At the first start after a switch the system removes, and logs:
+
+- the configuration directory `/usr/local/etc/config/addons/<id>` of an addon that is gone: no
+  rc.d entry, no `/usr/local/addons/<id>`, and no rc.d script that names the directory;
+- the ReGa's `homematic.regadom.err`, and an empty `eQ-3-Backup/`.
+
+So **name the rc.d entry, the addon directory and the configuration directory alike.** An addon
+whose configuration directory carries another name must name that directory in its rc.d
+script, or it looks orphaned while the addon is installed.
+
+**A backup of a CCU3 or OpenCCU is imported, not restored** (from `1.2.1`). The user picks on
+the Backup page what to take from it, and the addons are one group of the import.
+
+- **What comes with an addon `<id>`** (an rc.d entry of that name in the backup):
+  `/usr/local/addons/<id>/`, the rc.d entry (a file, or a link into that directory),
+  the web entry `etc/config/addons/www/<id>` (a tree, or a link into the addon's directory),
+  the configuration directory `etc/config/addons/<id>/` and the `hm_addons.cfg` entry. Regular
+  files, directories and symbolic links only; everything arrives as root's, without setuid
+  bits.
+- **What does not come:** whatever the addon keeps elsewhere: files directly in
+  `/usr/local/etc/config`, a data directory `/usr/local/<id>`, crontab lines, a monit file. So
+  keep settings in the addon's own directory or its configuration directory
+  ([06](06-system-integration.md)).
+- An addon that is already installed on the system is left alone. The backup's copy is not
+  merged into it.
+- The two checks above decide whether the addon starts, and an addon that was disabled on the
+  old system stays disabled. A `.nobackup` program directory gives settings without the
+  program: the unit is skipped and the Addons page offers the reinstall, as after a restore
+  ([below](#logs-backups-firewall-updates)).
+- An imported addon runs as root, like one that was there before a switch, until the user
+  confines it.
+
 ## Installation and the generated unit
 
 Upload, catalogue install and catalogue update all end in the same place: OpenCCU's
@@ -121,12 +167,33 @@ install created or changed, then:
    `addon-<id>.service`, so the unit tracks it;
 3. gives the addon's directories back to the addon user if the addon is confined.
 
+**`/bin/install_addon` hands the install to the system.** Called on the command line with the
+archive at `/usr/local/tmp/new_addon.tar.gz`, as on a CCU, or by an addon's own updater, it
+passes the archive to the same install an upload on the Addons page takes: the manifest, the
+policy, the wrapper, the unit stopped and started by systemd. It prints that install's output
+and exits with the installer's code. An update script's own `rc.d/<id> start` therefore no
+longer leaves the addon running as the caller, outside its unit. A path argument is ignored:
+without the archive at that place the answer is exit 101. While another install runs, it
+installs nothing and exits 1. Unlike the CCU3 firmware's, this installer removes its unpacked
+copy under `/usr/local/tmp` on every exit, a failed one included.
+
+**Exit codes.** The convention of [02](02-package-and-install.md) stands: 10 on a fresh
+install, 0 on an update.
+
+- **Exit 10 on a fresh install** does not delay anything (from `2.0.0`): the system starts the
+  new addon in its unit right away, and the install dialog says that it was started without
+  the reboot the installer asked for.
+- **Exit 10 on an update** means what it says: an addon that ran before is not started again,
+  and the page asks the user for the reboot. Return 0 on an update.
+- **An addon for openccu-lite only** exits 0 in both cases. An addon with no service exits 0
+  too: there is nothing a reboot would start.
+
 A systemd generator writes one unit per executable `/usr/local/etc/config/rc.d/<id>` (busybox
 `run-parts` name rules, nothing in safe mode):
 
 ```ini
 [Unit]
-After=network.target lighttpd.service occulited.service occu-addons.service <needs>
+After=network.target lighttpd.service occulited.service occu-addons.service occu-usb-storage.target <needs>
 PartOf=addons.target
 Before=addons.target
 
@@ -163,16 +230,79 @@ the declaration is not restarted; it only gets the *Exited* warning. For your sc
   daemon that dies a second later: a failed start is the unit's *failed* state, which names the
   cause, while a dying daemon is restarted until the backoff reaches five minutes.
 
+**A daemon that hangs is restarted too** (from `2.1.0-dev.0`) when the manifest asks for
+systemd's watchdog: `"runtime": {"daemon": true, "watchdog_seconds": 30}`. The value is 10 to
+600 seconds and needs `daemon: true`. The system then adds `WatchdogSec=30s`,
+`NotifyAccess=all`, `Restart=on-watchdog` and `RestartSec=2s` to the addon's unit, confined or
+root alike; the confinement stays as it is.
+
+- **The ping.** Your daemon sends the datagram `WATCHDOG=1` to the Unix socket named in
+  `$NOTIFY_SOCKET` every `WATCHDOG_USEC / 2` microseconds. Send it from the main loop, so that
+  a loop that is stuck stops the pings.
+- **The timeout.** When no ping arrives for the interval, systemd kills the unit's processes
+  with `SIGABRT` and starts the unit again two seconds later. Your `stop` is not called for
+  that kill; your `start` is. A Go program prints its goroutines into the journal on
+  `SIGABRT`, which shows where it hung.
+- **How the socket reaches your daemon.** The unit is a oneshot: `start` puts the daemon in the
+  background and returns, so the daemon is never the unit's main process. That is why the unit
+  says `NotifyAccess=all`: it accepts pings from every process of the addon's own unit, and
+  from nobody else. systemd hands `NOTIFY_SOCKET`, `WATCHDOG_USEC` and `WATCHDOG_PID` to the
+  rc.d script, through the system's wrapper as well, and the daemon inherits them.
+
+Three rules follow:
+
+- **Do not clear the environment** between `start` and the daemon: no `env -i`, no `su -`, no
+  `start-stop-daemon` option that resets it. Do not start the daemon outside the unit.
+- **Ignore `WATCHDOG_PID`.** It names the rc.d script's shell, not your daemon. Library helpers
+  that compare it with their own pid (`sd_watchdog_enabled()`, go-systemd's
+  `SdWatchdogEnabled(false)`) report the watchdog as off. Read `WATCHDOG_USEC` yourself, or
+  send `WATCHDOG=1` whenever `NOTIFY_SOCKET` is set.
+- **Ping from the first seconds on.** The watchdog runs from the moment `start` returns.
+
+A ping in Go:
+
+```go
+c, err := net.Dial("unixgram", os.Getenv("NOTIFY_SOCKET"))   // a leading "@": replace it with a NUL byte
+if err == nil {
+    c.Write([]byte("WATCHDOG=1"))
+    c.Close()
+}
+```
+
+A daemon that is a shell script uses `systemd-notify --pid=$$ WATCHDOG=1`: `--pid` names the
+long-lived script, so systemd can tell which unit the short-lived `systemd-notify` belonged to.
+
+A daemon that dies is still restarted by the supervisor described above, within seconds; the
+watchdog is for the one that is alive and stuck. An addon whose `start` may decide to run
+nothing must not ask for the watchdog: an empty unit is then started again every interval. The
+CCU3 and OpenCCU ignore the key, and so does openccu-lite before `2.1.0-dev.0`.
+
 **When a unit starts** follows the manifest's `runtime` block:
 
 - undeclared: after `rfd` and `HMIPServer`, whose RPC answers once their units are active;
 - `needs: []`: right after the network, the web server and occulited (a broker, a web page);
 - `needs: ["rfd"]` and the like: after exactly those interface processes;
-- `start: "early"`: before the interface processes, which the unit only *wants*. Declare it only
-  when the addon retries within seconds and logs no errors while it waits. The user can switch
-  the early start off, globally and per addon.
+- `start: "early"`: not ordered on the interface processes at all. Declare it only when the
+  addon retries within seconds and logs no errors while it waits. The user can switch the
+  early start off, globally and per addon.
+
+**`needs` orders, it does not pull in** (since `1.0.0-dev.42`). An addon's unit has no `Wants=`
+on the interface units: its start or restart never starts `rfd`, `HMIPServer` or `hs485d`. The
+system's radio stack starts the ones this system runs, and an interface the system does not
+run is not waited for. So cope with whichever interfaces exist, as on a CCU: `rfd` alone,
+`rfd` and `HMIPServer`, or `HMIPServer` alone.
 
 Units are not ordered against each other; addons start side by side.
+
+**The user can give an addon a start delay** (Addons page, *Addon start*, up to 600 seconds).
+At boot such an addon waits for its interface units, then the delay, then its `start` runs,
+so that not every client initialises `HMIPServer` in the same second. Nothing is declared
+for it. What it means for you:
+
+- with a delay, an addon never starts early, even when it declares `start: "early"`;
+- `start` runs later than on a CCU, and a confined addon's `init` runs after the wait too;
+- the unit's `TimeoutStartSec` is 300 s plus the delay;
+- the delay applies at boot only. A later start or restart does not wait.
 
 **What the early start asks of an addon in practice**, as Homematic Manager, hm2mqtt.js and
 RedMatic do it:
@@ -188,9 +318,10 @@ RedMatic do it:
 - a callback for an init id you have not registered yet (the interface process re-announcing the
   previous run's subscription) is normal, not a warning.
 
-To test the wait without a reboot: `systemctl restart addon-<id>` also pulls `rfd` and
-`HMIPServer` up again (the unit *wants* them); `systemctl stop rfd hmipserver; systemctl restart
---job-mode=ignore-requirements addon-<id>` keeps them down while your addon starts.
+To test the wait without a reboot: `systemctl stop rfd hmipserver; systemctl restart
+addon-<id>` starts your addon while the interface processes are down (nothing pulls them up
+since `1.0.0-dev.42`; on older images add `--job-mode=ignore-requirements`). Then start them
+again.
 
 **`init`** of a root addon runs at boot as root, before the radio daemons, as on a CCU. For a
 confined addon it runs **inside its unit, as the addon user, right before `start`** (an
@@ -213,6 +344,13 @@ way:
 - **Confined addon:** `init` runs as the unit's `ExecStartPre`, so the daemon is already running
   when `ExecStart` begins. systemd logs *Found left-over process … in control group while
   starting unit* at every start.
+
+- **A script that starts the daemon in `init` and in `start` alike** (`init|start)` with a
+  check for a running daemon) has the confined addon's problem: the unit starts the daemon in
+  the `init` step, systemd logs the left-over process, and `start` then reports *already
+  running*, at every start.
+
+On openccu-lite `init` must not start the daemon at all. Inside the unit it only prepares.
 
 A script that must keep the CCU behaviour can branch on whether it runs inside its unit, for
 example `grep -q "addon-<id>.service" /proc/self/cgroup`, and start the daemon in `start` there.
@@ -251,6 +389,29 @@ wrapper in its place as `rc.d/<id>`:
   system removed after it, in order. The journal has the same: `journalctl -t addon-install`
   shows your script's lines, then that list - for a confined addon with the note that the
   script ran as `addon-<id>` - then how the run ended.
+
+  **What a confined `uninstall` should leave alone.** As the addon user it cannot read
+  `hm_addons.cfg` (a Tcl `update_addon` or `updateAddonConfig.tcl` call prints *permission
+  denied*), and its `rm` of the rc.d entry, the `www` link and `/usr/local/addons/<id>` itself
+  is refused. The system does all of that after the script. So on openccu-lite skip the
+  `hm_addons.cfg` call and those removals, and **empty the addon directory instead of removing
+  it**: `rm -rf "${ADDON_DIR:?}"/* "$ADDON_DIR"/.[!.]*`. Homematic Manager's rc.d script does
+  it this way.
+
+  **What survives an uninstall is in force again after a reinstall.** The configuration
+  directory stays unless your script empties it. A state that must not outlive the addon (a
+  switch that opens something, a pairing, a stored credential) is removed by `uninstall`, and
+  again by `update_script` on a fresh install.
+
+  **A disabled addon can be uninstalled** (from `1.2.1`). The system sets the executable bit
+  for the run and calls `rc.d/<id> uninstall` as for any addon. **When that script fails or
+  cannot run, the system removes the addon anyway:** the rc.d entry, the addon's entry in
+  `addons/www` and `/usr/local/addons/<id>` with everything in it. The configuration directory
+  stays unless it is empty. The API answers `200` with `forced: true` and `script_error`. This
+  holds for disabled addons only: an enabled addon whose `uninstall` exits non-zero keeps its
+  directory (`422 uninstall-failed`). So exit 0 when the removal worked, and keep data that
+  must survive in the configuration directory or a data directory, not in
+  `/usr/local/addons/<id>`.
 
   Because `uninstall` and `stop` both run as the addon user when the addon is confined (`stop` is
   the unit's `ExecStop`), a step that needs root is not available to either, and the only root
@@ -357,7 +518,10 @@ What this means for your code:
 (beside `update_script`). The CCU3 and OpenCCU ignore it. At install and update occulited reads
 it out of the archive before `update_script` runs and applies it as declared; the accepted copy is
 kept root-owned outside the addon's directory. The file in your addon directory is never read
-again. The full format is
+again. **Ship the manifest in every package**, older branches included: a package without one
+installed over one with it (a downgrade from a file, a fork's package) loses the stored
+declaration (`ui`, `requires`, `release` and the `api_scopes`) unless the catalogue's manifest
+speaks for that version. The full format is
 [manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md);
 validate against [manifest.schema.json](https://github.com/openccu-lite/occulited/blob/master/docs/manifest.schema.json).
 
@@ -425,6 +589,7 @@ validate against [manifest.schema.json](https://github.com/openccu-lite/occulite
 | `needs` | `[]`, or any of `rfd`, `hmipserver`, `hs485d`: what the unit waits for. Undeclared means after `rfd` and `HMIPServer` |
 | `start` | `"early"`: starts before the interface processes (above) |
 | `daemon` | `true` when the rc.d `start` leaves a process running (a broker, a server). The unit is a oneshot that stays *active* either way; with `daemon`, a unit whose processes are all gone shows as *Exited* (red, with *Start* offered and a Status warning) instead of *Completed*, and the system restarts the unit when its daemon ends (above). Leave it out for an addon that only prepares things. The system also learns it once the unit has held a process, but only the declaration covers the very first start |
+| `watchdog_seconds` | 10 to 600, only with `daemon: true`: the daemon pings systemd's watchdog, and one that stops pinging is killed and started again ([above](#installation-and-the-generated-unit); from `2.1.0-dev.0`) |
 | `api_scopes` | scopes for the addon's own API token (below) |
 | `bin` | a directory of the addon's tree with command-line tools, put on the `PATH` of login shells (below; from `1.2.1`) |
 | `note` | the user's sentence: why the addon needs what it declares. Shown behind the card's *Details* on the Addons page and in the install question |
@@ -455,7 +620,7 @@ the images after `1.0.0-dev.38`):
 
 **Ports.**
 
-- **A range is one switch** (from `1.3.0`): `"ports": [51800], "port_info": {"51800": {"to":
+- **A range is one switch** (from `2.0.0`): `"ports": [51800], "port_info": {"51800": {"to":
   51899, "proto": "tcp", "label": …}}` declares `51800-51899` as one switch and one firewall
   rule, opened by its first port. It is meant for daemons whose port the user picks, such as
   HomeKit bridges that each take a port of their own. An older system ignores `to` and shows
