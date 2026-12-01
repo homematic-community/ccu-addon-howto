@@ -70,6 +70,11 @@ RedMatic, hm2mqtt.js, ccu-addon-mosquitto and Homematic Manager all use this rul
 look for `SERVER_SOFTWARE=occulited` in its environment. For the metadata API use the version
 probe described below, not `/VERSION`.
 
+**A program that asks the API instead of the file** (`GET /api/meta/v1/version`, below) follows
+one more rule: **a detection that times out is retried on a schedule and never settles on
+"CCU". Only a 404 or an HTML answer means a CCU.** With the early start the web server may not
+be up yet when your addon probes, and a system under load answers late.
+
 **Switching.** `/usr/local` survives an update from OpenCCU to openccu-lite and back. Addons
 installed on OpenCCU therefore come along. On the first boot after a switch, occulited:
 
@@ -492,16 +497,19 @@ What this means for your code:
   runs appears writable in its namespace. The group is not granted by default: a stick may hold
   the system's backups and, unencrypted, the radio keys. A group the system does not know is
   left out of the unit (and logged), so a manifest may declare `usbstorage` for older images
-  too. Sticks with ext2/3/4, f2fs or hfsplus keep their own owners and modes.
+  too. Sticks with ext2/3/4, f2fs or hfsplus keep their own owners and modes. The stick may be
+  absent at boot or pulled later: cope with a missing or empty directory, and never fall back
+  to writing the same data under `/media` itself.
 - **No sudo, no polkit, no root helper.** The only privileged thing an addon can ask for is
   starting, stopping and restarting its own unit (the wrapper above). An addon that really needs
   root declares it (`runtime.root`). The user can also switch any addon to root on the Services
   page, behind a warning that calls it unsafe.
 - **Root is not everything.** A root addon has no `CAP_SYS_ADMIN`: `mount -o remount,rw /`
   answers *permission denied*. `/firmware/rftypes` is writable at boot anyway (an overlay on the
-  user partition), so device descriptions go there without a remount and survive firmware
-  updates. Only an addon that truly has to mount declares `capabilities: ["CAP_SYS_ADMIN"]` beside
-  `root: true`.
+  user partition), so a root addon's device descriptions go there without a remount and
+  survive firmware updates; any addon can declare them instead
+  ([`devices`](#device-descriptions-pictures-and-the-device-database)). Only an addon that
+  truly has to mount declares `capabilities: ["CAP_SYS_ADMIN"]` beside `root: true`.
 - **Settings CGIs** run as the addon user too (see below), but without the unit's sandbox.
 - **Upgrades.** Addons that were already installed when a system moved to openccu-lite stay
   root until the user confines them. A newly installed addon is confined. An addon without a
@@ -576,6 +584,13 @@ validate against [manifest.schema.json](https://github.com/openccu-lite/occulite
   this version reads the session header everywhere the shell opens it (below);
   `own_updater: true` when it still carries an updater of its own; `fullscreen: true` when the
   frontend can be the whole window ([below](#menu-settings-page-vs-frontend)).
+- **`devices`** (from `2.1.0-dev.1`): `rftypes`, `images` and `devdb`, paths from the package
+  root: device descriptions, pictures and device database entries for devices the image does
+  not know. The system checks them and places them as root
+  ([below](#device-descriptions-pictures-and-the-device-database)).
+- **`backup`** (from `2.0.0`): the addon's part in the system backup, a snapshot `hook` with its
+  `staging` directory and an optional `restore` program, and `targets` for an addon that
+  provides backup targets ([below](#logs-backups-firewall-updates)).
 - **`runtime`**, what the unit is built from:
 
 | Key | Meaning |
@@ -592,6 +607,9 @@ validate against [manifest.schema.json](https://github.com/openccu-lite/occulite
 | `watchdog_seconds` | 10 to 600, only with `daemon: true`: the daemon pings systemd's watchdog, and one that stops pinging is killed and started again ([above](#installation-and-the-generated-unit); from `2.1.0-dev.0`) |
 | `api_scopes` | scopes for the addon's own API token (below) |
 | `bin` | a directory of the addon's tree with command-line tools, put on the `PATH` of login shells (below; from `1.2.1`) |
+| `timers` | `{"exec": …, "args": […]}`: the program the addon's own timers run, together with `bin` and the scope `timers:addon` ([below](#an-addons-own-timers); from `2.0.0`) |
+| `read_addon_data` | `true`: a timer of this addon may read other addons' data (the same section) |
+| `rpc_interface` | `{"name": …, "port": …}`: the addon is an interface process of its own ([below](#an-addon-that-provides-an-interface); from `2.0.0`) |
 | `web_ingress` | `{"ranges": [...]}` for a tunnel or VPN addon that brings its peers' web requests into the web server ([below](#a-web-ingress-for-tunnel-addons); from `1.1.0`) |
 | `note` | the user's sentence: why the addon needs what it declares. Shown behind the card's *Details* on the Addons page and in the install question |
 | `technical` | the technical account beside `note` (from `2.0.0`): what the addon reads, which ports it opens, what it contacts outside the system and where its data lives. Shown below the note, followed by what the system derives from the block itself (root or own user, ports, capabilities, groups, paths, scopes) |
@@ -1016,6 +1034,30 @@ and *An addon's web ingress* in
   `127.0.0.1:39292/groups`). Callbacks to your listener on 127.0.0.1 work. The CCU's lighttpd
   proxy ports (2001, 2010, 9292, their TLS twins) exist only when the user switches classic RPC
   on for the LAN; clients off the system use lite-rpc.
+- **Key presses: `reportValueUsage` is your job.** On a CCU the ReGa calls
+  `reportValueUsage(address, valueKey, count)` for every channel a program uses. That call
+  tells the interface process that somebody listens, and it is what makes an HmIP remote or
+  wall button report its `PRESS_SHORT` and `PRESS_LONG` to the central (on a CCU, a key that no
+  program uses stays silent for the same reason). openccu-lite has no ReGa, and **the system
+  never makes the call for you**. An addon that reacts to key presses calls it itself, for
+  exactly the channels it uses:
+
+  ```
+  POST /api/rpc/v1/json/HmIP-RF
+  {"jsonrpc": "2.0", "id": 1, "method": "reportValueUsage",
+   "params": ["000B1D89AABBCC:1", "PRESS_SHORT", 1]}
+  ```
+
+  - `count` is how often the value is used: `1` or more says "in use", `0` says "no longer".
+    It is a number the caller sets, not one the interface adds up over callers. So do not
+    report `0` for a key another addon may use as well.
+  - Call it at your start for every key you use, and when your configuration changes. A repeat
+    with the same count changes nothing.
+  - The answer is `true` when the device took the setting at once, `false` when it could not be
+    reached: a battery device gets it when it next talks to the central, which may need one
+    press of a key.
+  - Through lite-rpc the method needs `rpc:operate` from `2.1.0-dev.1` (`rpc:configure`
+    before). On the interface's loopback port it needs nothing, as on a CCU.
 - **lite-rpc**, `/api/rpc/v1` (the lite-rpc section of
   [system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md)): the
   interface processes through the system's web server with a token, for a program on or off the
@@ -1031,14 +1073,19 @@ and *An addon's web ingress* in
     (the service datapoints and what the app's cards draw) with `ts`, `lc` (since when) and
     `confirmed`: one read at start instead of a `getParamset` sweep. Open the stream with its
     `event_id` and nothing is lost in between.
+  - **A stored key press is not a press.** The store keeps the last `PRESS_SHORT` or
+    `PRESS_LONG` of a key like any other value, as `true`, for good. A consumer that seeds
+    from `/state` and then follows the stream must act on an `event` of the stream only, never
+    on a seeded value, or it fires at every reconnect.
   - **The history:** `GET /history?interface=&address=&datapoint=` answers the last 500 rows of
     one series, for the datapoints on the system's list.
 - **Metadata API**, `http://127.0.0.1/api/meta/v1`. This is the replacement for names, rooms
   and functions from ReGa.
   - **Detection:** `GET /version` → `{"api":"meta","version":1,…}` without authentication.
-    Anything else (404, HTML) means a CCU. Its `capabilities` object says what else this system
-    offers (`pairing`, `state`, `history`, the API majors, `json_double`); treat a missing key as
-    absent.
+    A 404 or an HTML answer means a CCU; a timeout or a refused connection means "not yet",
+    never a CCU (the rule under *Detection* above). Its `capabilities` object says what else
+    this system offers (`pairing`, `state`, `history`, the API majors, `json_double`); treat a
+    missing key as absent.
   - **Reading:** `GET /snapshot`, `/objects[?enum=room/eg]`, `/objects/{ref}`, `/enums`,
     `/enums/{enum}/tree`.
   - **Writing:** `PATCH /objects/{ref}` for the name, the enums, and your own `meta.<id>`
@@ -1047,6 +1094,10 @@ and *An addon's web ingress* in
     `{"kind":"resync"}` answer means reload the snapshot).
   - **Objects** are keyed by `<interface>.<address>` (`BidCos-RF.JEQ0230153:1`). There are no
     numeric ids.
+  - **An object always has a name.** A name cannot be cleared, and the default for a channel
+    nobody named is its address (a virtual key is `BidCoS-RF:3`). So a test for "unnamed"
+    compares the name with the address, not with the empty string. To give a name back, write
+    the default, or `DELETE` the entry when it carries nothing else.
   - **Rooms and functions** are path trees (`room/eg/wohnzimmer`).
   - The API is frozen for version 1. The full reference is
     [meta-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/meta-api.md), the
@@ -1061,9 +1112,13 @@ and *An addon's web ingress* in
   and the header, not with an `EventSource` on a URL that carries a token; occulite-client
   does. `?sid=` lives on under `/addons/` alone.
   - `/usr/local/etc/occulite/local-token` is readable by every addon and has scope `meta:read`
-    only;
+    only: it is names-only. An addon that wants values or writes declares
+    `runtime.api_scopes`;
   - your addon's own token, `/run/occulite/addon-tokens/<id>.api`, carries the scopes from
-    `runtime.api_scopes`. It is never `*`, `auth:admin`, `power` or `backup`;
+    `runtime.api_scopes`. It is never `*`, `auth:admin`, `power` or `backup`. **Read the file
+    again at every start and after a `401` or `403`:** the token is minted anew at every start
+    of the addon, after an install and after a policy change, and a token from before an update
+    does not carry a scope the new version declares;
   - a request can use the user's session from the header;
   - a user can create an API token on the system and paste it into your configuration;
   - **client pairing**, for a program that runs elsewhere in the local network (or an addon's
@@ -1071,19 +1126,67 @@ and *An addon's web ingress* in
     a level each), shows a six-digit code, and an administrator who sees the same code on the
     Status page approves it. The program then gets an ordinary API token. An administrator can
     narrow it later; the program rotates it itself with `POST /api/auth/v1/tokens/self/rotate`.
+    - `addons: ["<id>"]` in the request asks for the scope `addon:<id>`, the way through the
+      gate to that addon's pages ([Sessions](#sessions)).
+    - A fourth area, **`backup`** at the level `download` (from `1.1.0`), lets the program
+      create and download backups, which hold the radio keys. The administrator confirms such a
+      request with a password or passkey besides the code, so the program's poll stays pending
+      longer, and the token is limited to the address the request came from (`ips` in the
+      approved answer). A program that moves to another network pairs again.
+    - Pairing never grants `*`, `auth:admin`, `radio:keys` or `power`.
 
-  A `403` names the missing scope. Scopes include `meta:read`, `meta:write`, `system:read`,
-  `logs:read`, `system:write`, `addons:write`, `led`, and for lite-rpc `rpc:read`,
-  `rpc:operate`, `rpc:configure`, `rpc:admin`.
+  A `403` names the missing scope. Scopes an addon can declare: `meta:read`, `meta:write`,
+  `system:read`, `logs:read`, `system:write`, `addons:write`, `led`, `power:halt` (power off
+  only, not a reboot; from `1.1.0`), `timers:addon`, `meta:interface` and `regadom:read` (the
+  CCU's ReGa database kept after a switch; all three from `2.0.0`), and for lite-rpc
+  `rpc:read`, `rpc:operate`, `rpc:configure`, `rpc:admin`. Declare only what the addon uses.
 - **System API**, `/api/system/v1`
   ([system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md)).
   Useful routes: the journal of your unit (`GET /log?unit=addon-<id>`, scope `logs:read`), the
   addon list, and the status LED.
+- **Addon notices: your own warnings on the Status page** (since `1.0.0`). An addon raises a
+  notice when something of its own needs the user (a battery due, a broker down, a target that
+  keeps failing) and clears it when the matter is over. It stands beside the system's
+  warnings: administrators silence it like any warning, and a `warning` or `error` shows on
+  the status LED.
+  - The credential is the addon's **control token**, `/run/occulite/addon-tokens/<id>`, not the
+    API token. Call occulited on the loopback:
+
+    ```sh
+    TOKEN=$(cat /run/occulite/addon-tokens/<id>)
+    curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+      -d '{"severity":"warning","title":{"de":"Batterien bald leer","en":"Batteries due"}}' \
+      http://127.0.0.1:8183/api/system/v1/addon-notices/due
+    curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
+      http://127.0.0.1:8183/api/system/v1/addon-notices/due
+    ```
+
+  - `severity` is `error`, `warning` or `info`; `title` and the optional `text` need German and
+    English; `link` is an in-app path (your settings page by default); `ttl` is seconds until
+    the notice ends by itself, the cheap way to say "this is switched on until …".
+  - At most 20 notices per addon. Posting the same id again replaces the notice and keeps a
+    silence: a matter that should be seen again gets a new id.
+  - Notices survive restarts and are dropped at the addon's uninstall.
+  - Use it instead of a channel of your own for "something is wrong" on openccu-lite. The
+    reference is *Addon notices* in
+    [system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md).
+- **The status LED.** occulited drives the LED after the boot, so an addon that writes
+  `/sys/class/leds/…` directly works against it. Use `POST /api/system/v1/led/override` with a
+  token of the scope `led`: a colour (a name, or `#rrggbb` where the LED has levels), a
+  pattern, a duration and a priority; the system falls back to on/off where the LED cannot
+  dim. If you must write sysfs: since `1.0.0-dev.39` the RPI-RF-MOD's LED on a Raspberry Pi is
+  dimmable and its `max_brightness` is 255, not 1. **Write triggers, never a brightness
+  number:** `echo 1 > brightness` is 1/255 there, practically dark. Read `max_brightness` and
+  write that value, or use `default-on`, `none` and `timer`.
 - **For Node.js: [occulite-client](https://github.com/openccu-lite/occulite-client)**
-  ([npm](https://www.npmjs.com/package/occulite-client), 0.2.0, no runtime dependencies, ESM,
+  ([npm](https://www.npmjs.com/package/occulite-client), 0.4.0, no runtime dependencies, ESM,
   and `require()` works on Node 20.19 and later). One client for lite-rpc's calls and event stream, the state store, the
   history, the metadata API and client pairing, with the reconnect, resume and resync handling
-  built in, and a probe that tells openccu-lite, a CCU and an unreachable system apart. It does
+  built in. **Use its `probe()` and `probeUntil()` instead of a detection request of your
+  own:** `probe()` answers `{kind: 'openccu-lite' | 'ccu' | 'unreachable', reachable, reason}`,
+  a timeout is `unreachable` and never a CCU, and `probeUntil()` tries again after 1, 2, 4 and
+  8 s and then every 15 s. With the local token alone the client runs in its names-only
+  mode. It does
   not speak to a CCU: keep homematic-xmlrpc, binrpc and homematic-rega for that path. Its
   [porting guide](https://github.com/openccu-lite/occulite-client/blob/main/docs/porting.md)
   shows how one program offers both, with hm2mqtt.js as the worked example.
@@ -1098,6 +1201,173 @@ and *An addon's web ingress* in
 - `checkInternet` and `/var/status/hasInternet`: the system contacts the internet only when the
   user asks it to;
 - `libfirewall.tcl` and `firewall.conf`.
+
+### The WebUI's files at the CCU's paths
+
+openccu-lite has no WebUI, but since `1.0.0` it ships the WebUI's files that addons read on a
+CCU, at the CCU's paths, built from OpenCCU's sources with its translation patches:
+
+| Path | URL |
+| --- | --- |
+| `/www/config/img/devices/250/`, `/www/config/img/devices/50/` (with `coupling/`): the device pictures | `/config/img/devices/…` |
+| `/www/config/devdescr/DEVDB.tcl`: which picture belongs to which device type, and the channel positions | `/config/devdescr/DEVDB.tcl` |
+| `/www/webui/js/lang/<lang>/translate.lang*.js` (de, en) | `/webui/js/lang/…` |
+| `/www/config/stringtable_de.txt` | `/config/stringtable_de.txt` |
+
+Read them from the file system as on a CCU, or let the browser fetch them: the web server
+serves exactly these URLs read-only, without a session and without a directory listing.
+Nothing else of the WebUI is there. They change with the system's updates, so an addon need
+not bundle a copy. Their licence is the Apache License 2.0.
+
+### Device descriptions, pictures and the device database
+
+rfd reads its device descriptions from one directory, `/firmware/rftypes`, and only when it
+starts. The device pictures are served at the CCU's URLs, and the device database
+(`DEVDB.tcl`) names which picture belongs to which type. All three are files of the read-only
+image. On a CCU an addon for homebrew devices remounts `/` and links its files in at every
+boot, as root. On openccu-lite the manifest declares them (from `2.1.0-dev.1`), and the system
+puts them in place:
+
+```json
+"devices": {"rftypes": "homebrew/rftypes", "images": "homebrew/img/devices", "devdb": "homebrew/devdb.tcl"},
+"runtime": {}
+```
+
+The three keys are paths from the package root, like `ui.icon`. Declare only those you have:
+
+- `rftypes`: a directory of device description files `<name>.xml`, as rfd reads them;
+- `images`: a directory with the pictures in `50/<name>.png` and `250/<name>.png`;
+- `devdb`: a file of `DEVDB.tcl`'s shape: `array set DEV_PATHS {<type> {{50
+  /config/img/devices/50/<name>.png} {250 /config/img/devices/250/<name>.png}} …}`. Only
+  `DEV_PATHS` is read, and nothing is evaluated.
+
+The install takes these files out of the package before any of its code runs. After your
+`update_script` has run, the system checks them and copies them as root: the descriptions into
+`/firmware/rftypes`, the pictures into the picture directories behind the CCU's URLs, the
+entries into a fragment that the system's own picture lookup reads beside `DEVDB.tcl`. When a
+description changed, rfd is restarted. What your `update_script` does with the same files does
+not matter to this. An update places exactly the new set: a file it no longer brings is
+removed, and an update without `devices` removes everything. The uninstall removes exactly
+what was placed and restarts rfd.
+
+**The checks.** One failure refuses the whole set, nothing changes, and the install's output
+says why:
+
+- only the direct entries of `rftypes`, `images/50` and `images/250`; file names of letters,
+  digits, `_`, `.` and `-` ending in `.xml` or `.png`; regular files only, no links;
+- at most 2 MiB per description, 1 MiB per picture, 1 MiB for the `devdb` file, 2048 files and
+  64 MiB in all;
+- each description well-formed XML in its declared encoding (UTF-8 or ISO-8859-1), with the
+  root element `<device>` and at least one supported type;
+- **no type id and no model id** (the parameter at index 10.0, size 2.0 of a supported type)
+  that another description in `/firmware/rftypes` already claims, the image's or another
+  addon's. Your own descriptions for several firmware versions of one device may share them;
+- no file name that is already there and not yours: an image file, another addon's file, or
+  one put there by hand. An addon that replaces another addon's device files installs only
+  after that addon is uninstalled;
+- pictures are PNG files;
+- database entries only for types that neither `DEVDB.tcl` nor another addon describes, each
+  path `/config/img/devices/<size>/<name>.png` with the size 50 or 250. An entry whose
+  pictures are neither yours nor the image's is left out.
+
+**What you need not do any more:** remount `/`, link or copy into `/firmware/rftypes`, patch
+`DEVDB.tcl` or `webui.js`, copy pictures into `/www`, stop and start rfd. The addon can stay
+confined, and an addon that only brings device data needs no process: `"runtime": {}` and an
+rc.d script that answers `info` and `uninstall` and does nothing for `start` and `stop`.
+
+The Interfaces page lists which addon added how many descriptions and pictures. A root addon
+may still write into `/firmware/rftypes` itself. openccu-lite up to `2.1.0-dev.0`, the CCU3 and
+OpenCCU ignore the key; an addon that runs there as well keeps its CCU code for those systems.
+
+### An addon that provides an interface
+
+An addon can be an interface process of its own, beside `rfd` and `HMIPServer` (from `2.0.0`):
+virtual devices, a bridge to another system, logic that shows as devices.
+
+```json
+"runtime": {"daemon": true,
+            "rpc_interface": {"name": "Logic", "port": 31310},
+            "api_scopes": ["meta:interface"]}
+```
+
+- **What the addon speaks:** the interface processes' XML-RPC on `127.0.0.1:<port>`: `init`,
+  `listDevices`, `getDeviceDescription`, `getParamsetDescription`, `getParamset`, `getValue`,
+  `setValue`, `putParamset`, `ping`, and towards every client that called `init` the
+  callbacks `newDevices`, `deleteDevices` and `event`, as a `system.multicall`.
+- **What the system does:** it lists the interface in `InterfacesList.xml` under `name` while
+  the addon is installed and switched on, and removes the entry at the uninstall, together
+  with the names of its devices. lite-rpc offers it like the radios' interfaces: the calls,
+  the event stream, and the state store, which keeps every datapoint of it.
+- **`name`:** letters, digits, `_` and `-`, 2 to 32 characters, starting with a letter, and none
+  of the system's own (`BidCos-RF`, `HmIP-RF`, `VirtualDevices`, `CUxD` and the like). A name
+  another addon declared first is left out and logged.
+- **`port`:** 1024 to 65535, on the loopback only. **Choose one below 32768**: the range above
+  it is handed out to outgoing connections, and one of them may hold the port when the addon
+  starts.
+- **Names:** the scope `meta:interface` lets the addon name its own devices and nothing else
+  (`POST /api/meta/v1/interfaces/<name>/objects:bulk`, names only).
+- **What your interface should do:** a device per object with a channel `:0`, as every
+  Homematic device has one, and its value channels; `INTERFACE` in the device descriptions;
+  answer `init` with `newDevices` for what the client's `listDevices` lacks, as rfd does;
+  `newDevices` and `deleteDevices` when objects come and go. The radio methods
+  (`listBidcosInterfaces`, `getServiceMessages`) may answer a fault or an empty list.
+
+Two things observed with `HMIPServer` as a client of such an interface (openccu-lite `2.0.0`):
+
+- **`HMIPServer` reads `InterfacesList.xml` only when it starts** and calls `init` on every
+  interface in it then. An interface that appears later, with an addon installed after the
+  boot, gets no subscription from it until it restarts. After `init` it makes no calls to the
+  interface, and its callback address does not depend on yours. So keep your subscribers
+  across your own restarts, and do not wait for an `init` that may not come.
+- **Its `system.multicall` parser takes one form only:** each call a struct whose **first**
+  member is `methodName` with an **untyped** value (`<value>event</value>`), then `params`,
+  where typed values are fine. For `<value><string>event</string></value>`, or `params` first,
+  it answers HTTP 200 with an empty body. Write your multicalls in that one form and every
+  client takes them.
+
+### An addon's own timers
+
+An addon that runs jobs on a schedule (a sync, a report) keeps timers of its own (from
+`2.0.0`), instead of a crontab line or a loop in its daemon:
+
+```json
+"runtime": {"bin": "bin",
+            "timers": {"exec": "my-job", "args": ["run"]},
+            "api_scopes": ["timers:addon"]}
+```
+
+- **The addon hands over the schedule, the system renders the service.** A run is
+  `/usr/local/addons/<id>/<bin>/<exec> <args…> <name>`, as the addon's user, with the
+  confinement of its unit, no capability, and limits on memory and run time. `exec` is a file
+  name in the `bin` directory, which is root's, so a timer can never be made to run a file
+  the addon's user replaced. Without `bin` the manifest is refused.
+- **The routes** are `/api/system/v1/addon-timers` (list, `PUT`, `DELETE`, `…/run`, `…/stop`,
+  `…/enable`, `…/disable`), reached with the addon's own API token only. The units are
+  `local-<id>-<name>`, at most 32 per addon. An id with a dot or an upper-case letter cannot
+  keep timers.
+- **`timer` in the `PUT`** is the `.timer` text, from a closed list of directives
+  (`OnCalendar=`, `Persistent=`, `RandomizedDelaySec=` and the like; no `Unit=`). Write it as
+  the Services page's form does (`Description=<id>-<name>`, `OnCalendar=hourly` or `*-*-*
+  HH:MM:00`, `Persistent=true`) and it opens there as its schedule. A person may edit it
+  there: read it back before you overwrite it, and leave `timer` out of a change that is not
+  about the schedule.
+- **"Manual only" is the timer disabled, not deleted:** a disabled timer keeps its files, and
+  `…/run` still works.
+- A run that needs a parameter the fixed command line cannot carry (a dry run) leaves a
+  request file in `/run/addon-<id>/` for the job to pick up.
+- **`runtime.read_addon_data: true`** lets a timer name installed, confined addons in `read`;
+  its service then runs with those addons' groups besides its own, and can read what they
+  keep group-readable: data and configuration, tokens and passwords in it included. The
+  Addons page says so. It is meant for an addon that copies or backs up what the user points
+  it at.
+- Declare `timers:addon`, not `system:write`, for this: `system:write` makes a timer a root
+  unit.
+
+The reference is `runtime.timers` in
+[manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md)
+and the `/addon-timers` routes in
+[system-api.md](https://github.com/openccu-lite/occulited/blob/master/docs/system-api.md).
+[lite-addon-sync](https://github.com/openccu-lite/lite-addon-sync) is a worked example.
 
 ## Logs, backups, firewall, updates
 
@@ -1122,6 +1392,60 @@ and *An addon's web ingress* in
   - So tag your **program** directories, never the ones with settings or data. An addon that
     wants its program in every backup leaves its directories untagged (RedMatic's
     `ccuBackup: full` does).
+- **Addon data in the backup** (from `2.0.0`). The backup is a tar of `/usr/local`: data outside
+  it (a database on a USB stick) is never in it, and a live database inside it is copied while
+  the addon writes, so the copy can be torn. The manifest's `backup` block closes both:
+
+  ```json
+  "backup": {"hook": "bin/backup-snapshot", "staging": "var/backup",
+             "timeout": 120, "size_hint_mb": 50, "restore": "bin/backup-restore"}
+  ```
+
+  - **`hook`** runs before every backup's tar (a download, *Back up now*, the nightly run), as
+    the addon's user with the unit's confinement, in the addon's directory, bounded by
+    `timeout` (10 to 1800 s, 120 by default). It writes a consistent copy of the data into
+    `staging` (SQLite: `VACUUM INTO`) and exits 0. The paths are relative to
+    `/usr/local/addons/<id>`.
+  - **`staging`** is created by the hook and **emptied by the system after every backup**, so
+    neither program may lie in it and nothing else belongs there.
+  - **A failed or timed-out hook never stops the backup.** The backup is made without that
+    addon's snapshot, and the Backup page and a Status warning name it.
+  - **`size_hint_mb`** is shown on the Backup page. Up to 100 the addon's snapshot is on by
+    default, above it is off until the user switches it on. The user's choice stands.
+  - **`restore`** runs before every start of the unit, as its user. With a snapshot in
+    `staging` (after a restore) it puts the data back, unless the data at its place is newer,
+    and empties `staging`. With nothing there it does nothing, which is every ordinary start.
+  - The live data may then sit in a `.nobackup` directory, or on the stick, which the backup
+    never reads.
+  - **A trap after the system's update:** an addon that was installed before the system knew
+    the block has no hook and no `restore` step until the addon itself is installed again.
+    Do not judge by the system's version whether your hook runs.
+  - A CCU3 and OpenCCU run no hook. Write a snapshot into the tree yourself there (a nightly
+    cron job), so the CCU's own backup carries a copy at most a day old.
+- **Backup targets an addon provides** (from `2.0.0`). An addon can offer places for the
+  system's backup, a cloud account or a bucket, which then appear under *Add target* on the
+  Backup page like a share or an SSH server:
+
+  ```json
+  "backup": {"targets": {"protocol": 1,
+                         "label": {"de": "Cloud-Speicher", "en": "Cloud storage"},
+                         "setup": "/addon-settings/<id>#accounts"}}
+  ```
+
+  - The addon's daemon serves six HTTP calls on a Unix socket,
+    `/run/occulite/backup-targets/<id>/target.sock`: `info`, `test`, and `put`, `list`, `get`
+    and `delete` of files. The system makes the socket's directory before every start of the
+    unit; the daemon binds the socket, sets it to `0666` and accepts only peers whose uid
+    (`SO_PEERCRED`) is `occulite`'s or root's.
+  - Schedule, retention, encryption, history and restore stay the system's. The addon is the
+    transport: it gets bytes, never a path, needs no scope and no token, and **only ever gets
+    encrypted backups** (`*.sbk.age`).
+  - A `backup` block may carry `targets` alone. An older system refuses such a block and
+    installs the package as if it had no manifest, so declare `requires.lite` with the first
+    version that knows it.
+  - `occulited -backup provider-check <addon> <destination> <folder>` exercises a provider for
+    your own tests. The contract is
+    [backup-provider.md](https://github.com/openccu-lite/occulited/blob/master/docs/backup-provider.md).
 - **Firewall.**
   - occulited owns it: one rule list, on a fresh system with the default policy DROP; the web
     ports, and SSH while it is enabled, are open from local networks.
@@ -1132,7 +1456,8 @@ and *An addon's web ingress* in
     ([above](#the-manifest-and-the-catalogue)). mDNS (UDP 5353 from the local networks) is
     open on every system and needs no declaration.
 - **monit and cron.** There is no monit; systemd tracks the unit. crond reads
-  `/usr/local/crontabs/root` and runs as root, so keep scheduling inside the addon.
+  `/usr/local/crontabs/root` and runs as root, so keep scheduling inside the addon, or use the
+  addon's [own timers](#an-addons-own-timers).
 - **Updates.** Installs and updates go through the catalogue, which runs your own
   `update_script`.
   - **Hide your own self-updater on openccu-lite** ([07](07-updates-and-releases.md)). It
@@ -1144,7 +1469,7 @@ and *An addon's web ingress* in
 
 ## Not final yet
 
-As of `1.0.0-dev.28`, these may still change:
+As of `2.1.0-dev.2`, these may still change:
 
 - signed releases, and catalogue installs refused without a valid signature.
 

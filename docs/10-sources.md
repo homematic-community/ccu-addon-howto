@@ -84,7 +84,44 @@ public release [`v1.0.0-dev.28`](https://github.com/openccu-lite/openccu-lite/re
   script shape confined, with systemd's left-over process warning, and as root, where the unit
   never started the daemon); the boot pass and the generated `ExecStartPre` in the generator and
   `lite-init-addons` above.
-- the Node.js client [occulite-client](https://github.com/openccu-lite/occulite-client) 0.2.0: its
+- **the update to openccu-lite `2.0.2` / `2.1.0-dev.2`** (December 2026), read from occulited's
+  and the firmware's sources at those releases:
+  - the manifest's later keys (`summary`, `changelog`, `technical`, `release.prerelease`,
+    `requires.lite`, `ui.fullscreen`, the images, `port_info.to`, `bin`, `watchdog_seconds`,
+    `timers`, `read_addon_data`, `rpc_interface`, `web_ingress`, `devices`, `backup`):
+    [manifest-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/manifest-format.md); the
+    catalogue's tags: [catalog-format.md](https://github.com/openccu-lite/occulited/blob/master/docs/catalog-format.md);
+  - the architecture check of a package: occulited's
+    [`internal/manifest/arch.go`](https://github.com/openccu-lite/occulited/blob/master/internal/manifest/arch.go);
+    a failing `update_script`'s last lines and the hand-over to the system's install:
+    [`overlay/lite/bin/install_addon`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/lite/bin/install_addon);
+  - exit 10 on a fresh install, the forced removal of a disabled addon, the remnants removed
+    after a switch, the import's addon group: occulited's `internal/system/`
+    (`systemd_addons.go`, `addons.go`, `remnants.go`, `backupreport.go`) and system-api.md
+    (`POST /addons/{id}/uninstall`, the restore and import routes);
+  - the start delay and the unit without `Wants=`: the generator named above and
+    [addons.md](https://github.com/openccu-lite/openccu-lite/blob/main/docs/addons.md);
+  - tokens at the gate, the identity headers, `?peek=1`, credentials in the header only, the
+    web ingress, addon notices, the addon timers, client pairing's areas, the status LED, the
+    state store: system-api.md (*The gate and API tokens*, *An addon's web ingress*, *Addon
+    notices*, `/addon-timers`, `/pairing/request`, *Status LED*, `GET /state`);
+  - the fragment check: occulited's
+    [`internal/system/lighttpdropin.go`](https://github.com/openccu-lite/occulited/blob/master/internal/system/lighttpdropin.go);
+    the security headers: the shell's
+    [`csp.txt`](https://github.com/openccu-lite/occulited/blob/master/internal/ui/csp.txt) and the web server's
+    [`setenv.conf`](https://github.com/openccu-lite/openccu-lite/blob/main/buildroot-external/overlay/base/etc/lighttpd/conf.d/setenv.conf);
+    what a framed addon page sees of them was measured in a browser on `2.0.2`;
+  - `reportValueUsage`: its tier in occulited's
+    [`internal/literpc/tiers.go`](https://github.com/openccu-lite/occulited/blob/master/internal/literpc/tiers.go)
+    (nothing else in occulited names the method), its meaning in eQ-3's specification of
+    the interface processes' XML-RPC API (*HomeMatic XML-RPC-Schnittstelle*,
+    `HM_XmlRpc_API.pdf`);
+  - backup targets: [backup-provider.md](https://github.com/openccu-lite/occulited/blob/master/docs/backup-provider.md);
+  - an interface an addon provides: `rpc_interface` in manifest-format.md; what `HMIPServer`
+    does as its client was observed on the wire on `2.0.0` (which requests it sends, which
+    multicall forms it answers);
+  - the WebUI's files at the CCU's paths: addons.md.
+- the Node.js client [occulite-client](https://github.com/openccu-lite/occulite-client) 0.4.0: its
   README and [docs/porting.md](https://github.com/openccu-lite/occulite-client/blob/main/docs/porting.md)
   (offering both paths, credentials and pairing, detection, CommonJS).
 - the openccu-lite column of the table in [01](01-platforms.md): the release's build configuration

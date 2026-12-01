@@ -171,7 +171,7 @@ item:
 | writes config or data in its own directory | fine |
 | writes under `/usr/local/<something>` | declare it in `data_dirs` (`/usr/local/<id>` is automatic) |
 | writes elsewhere (`/etc/config/…`) | declare it in `paths`, or move it |
-| uses a USB stick (`/media/usb*`) | `groups: ["usbstorage"]` and `paths: ["/media"]` (FAT, exFAT and NTFS sticks) |
+| uses a USB stick (`/media/usb*`) | `groups: ["usbstorage"]` and `paths: ["/media"]` (FAT, exFAT and NTFS sticks). The stick is not included unless declared, and it may be absent at boot: cope with a missing or empty directory |
 | writes a file in `/tmp` that a root process may create first | use `/run/addon-<id>/` |
 | reads `/etc/config/server.pem` | fine (`certs` group) |
 | reads other root files (`/etc/config/*.uuid`, `/etc/shadow`, …) | redesign, or declare `root` |
@@ -184,8 +184,14 @@ item:
 | needs `CAP_NET_ADMIN`, `CAP_SYS_ADMIN`, `CAP_DAC_OVERRIDE` or another root-equivalent capability, or the `occulite` group | refused for a confined addon ([11](11-openccu-lite.md#the-manifest-and-the-catalogue)): redesign, or declare `root: true` |
 | calls `mount` | not even as root. Avoid it; only if there is no other way, `root: true` plus `capabilities: ["CAP_SYS_ADMIN"]` |
 | runs `journalctl` | not as the addon user (step 6) |
-| installs cron or monit files | cron runs as root and monit does not exist; keep scheduling and supervision inside the daemon |
-| patches the read-only root | stop. It is not allowed on openccu-lite. Device descriptions go to `/firmware/rftypes`, which is writable there, with no remount |
+| installs cron or monit files | cron runs as root and monit does not exist; keep scheduling and supervision inside the daemon, or keep timers of the addon's own (`runtime.timers`, the scope `timers:addon`) |
+| patches the read-only root | stop. It is not allowed on openccu-lite |
+| brings device descriptions, pictures or `DEVDB.tcl` entries (homebrew devices) | declare them in the manifest's `devices` block (from `2.1.0-dev.1`) and drop, on openccu-lite, the rc.d code that links or copies them into `/firmware/rftypes`, patches `DEVDB.tcl` or copies pictures into `/www`. The addon can then stay confined and needs no process. A root addon may still write `/firmware/rftypes`, which is writable there without a remount |
+| reads the WebUI's device pictures, `DEVDB.tcl` or translation files | fine: they are at the CCU's paths and URLs, no copy needed |
+| keeps a live database, or data on a USB stick | declare a `backup` hook that writes a consistent snapshot into a staging directory, and a `restore` program (from `2.0.0`); keep a nightly snapshot by cron for the CCU |
+| reacts to key presses (`PRESS_SHORT`, `PRESS_LONG`) | call `reportValueUsage` for those channels yourself, at start and on a configuration change: nothing on openccu-lite does it for you (step 8, point 7, applies to every addon) |
+| raises its own alerts ("battery low", "broker down") | on openccu-lite post an addon notice with the control token instead of a channel of its own |
+| writes `/sys/class/leds/…` | use the LED API (`POST /api/system/v1/led/override`, scope `led`); never write a brightness number, the LED may have 255 levels |
 
 Aim for no `root`. Test with the addon confined: that is the default for every new install.
 
@@ -322,7 +328,15 @@ never loads it. The points below are what such a backend does, in any language:
 1. **Detection** at start and on reconnect: `GET http://127.0.0.1/api/meta/v1/version`.
    - A JSON answer with `"api":"meta"` means openccu-lite.
    - A 404 or HTML answer means a CCU: stop probing.
-   - A refused connection or a timeout means the system is still booting: retry once a minute.
+   - A refused connection or a timeout means the system is still booting: retry on a schedule.
+   - **A detection that times out never settles on "CCU". Only a 404 or an HTML answer means a
+     CCU.** With the early start the web server may not be up yet when the addon probes, and a
+     small system under load answers late. An addon that took a timeout for a CCU ran in ReGa
+     mode on openccu-lite for good.
+   - For Node.js, use occulite-client's `probe()` or `probeUntil()` instead of a request of your
+     own. `probe()` answers `kind: 'openccu-lite'`, `'ccu'` or `'unreachable'` with `reachable`
+     and `reason` (`timeout`, `refused`, …); `probeUntil()` retries after 1, 2, 4 and 8 s and
+     then every 15 s.
 2. **Load `GET /snapshot`**, then follow `GET /events/sse?since=<revision>`.
    - Reload the snapshot on an `import` or `resync` event.
    - The stream opens with `: connected` and sends a heartbeat every 30 s.
@@ -332,8 +346,14 @@ never loads it. The points below are what such a backend does, in any language:
    - Rooms and functions are path trees. A channel in `room/eg/bad` is also in `room/eg`.
    - Build the flat name lists your users already see, and keep your output shape unchanged.
    - Treat enum ids as data.
+   - An object always has a name; the default is the channel's address. A test for "unnamed"
+     compares the two.
 5. **Credentials.**
-   - On the system, read `/usr/local/etc/occulite/local-token` (`meta:read`) by default.
+   - On the system, read `/usr/local/etc/occulite/local-token` (`meta:read`) by default. It is
+     names-only: values and writes need the addon's own token (`api_scopes`). Read that token's
+     file again at every start and after a `401` or `403`.
+   - Send every credential in the `Authorization` header. The API reads none from a query
+     string.
    - For writes (`PATCH /objects/{ref}`, your `meta.<id>` namespace), use the user's session or
      a token with `meta:write`: your own from `api_scopes`, or one the user created.
    - Off the system, use a token option, or ask for one with client pairing
@@ -342,7 +362,12 @@ never loads it. The points below are what such a backend does, in any language:
 6. **Values at start.** An addon that reads every datapoint with `getParamset` when it starts
    can read them in one call from lite-rpc's state store (`GET /api/rpc/v1/state`) when
    `/version`'s `capabilities.state` is true, and keep the sweep for the CCU.
-7. **ReGa-only features** (system variables, programs, scripts) stay accepted in the
+7. **Key presses.** Nothing on openccu-lite calls `reportValueUsage` for you, as the ReGa does
+   on a CCU for the channels its programs use. An addon that reacts to `PRESS_SHORT` or
+   `PRESS_LONG` calls it for those channels itself, at its start and when its configuration
+   changes ([11](11-openccu-lite.md#apis-an-addon-can-use)). And a `PRESS_*` value read from the
+   state store is the last press, not a new one: act on stream events only.
+8. **ReGa-only features** (system variables, programs, scripts) stay accepted in the
    configuration, log one line on openccu-lite ("not available on this system"), and are
    documented as CCU-only.
 

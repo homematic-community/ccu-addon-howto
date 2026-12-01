@@ -45,6 +45,8 @@ Then read this repository: its `AGENTS.md`/`CLAUDE.md` if any, the build scripts
 1. **One package for all firmwares.** Every CCU3 and OpenCCU code path stays. Behaviour on a
    CCU is identical before and after your change.
 2. **Detect at runtime, never at build time.**
+   - A detection through the API that times out is retried on a schedule and never settles on
+     "CCU": only a 404 or an HTML answer means a CCU.
    - Firmware, one rule in every language: **a `LITE=` line in `/VERSION`, or an executable
      `/usr/bin/occulited`** — `grep -q '^LITE=' /VERSION 2>/dev/null || [ -x /usr/bin/occulited ]`
      in shell, `regexp -line {^LITE=}` or `file exists` in Tcl, `/^LITE=/m` or `fs.existsSync` in
@@ -60,8 +62,10 @@ Then read this repository: its `AGENTS.md`/`CLAUDE.md` if any, the build scripts
    `Authorization: Bearer <value>` answers `authenticated: true` with the same `sid`.
 6. **No systemd unit files, no `iptables`, no writes to the read-only root, no `mount`, no new
    root requirements.** What the daemon needs is declared in the `runtime` block of the
-   addon's manifest `openccu-lite.json`. Device descriptions go to `/firmware/rftypes`, which is
-   writable on openccu-lite without a remount.
+   addon's manifest `openccu-lite.json`. Device descriptions, device pictures and `DEVDB.tcl`
+   entries are declared in the manifest's `devices` block (from `2.1.0-dev.1`) and placed by
+   the system; a root addon may still write `/firmware/rftypes`, which is writable on
+   openccu-lite without a remount.
 7. **Tcl stays 8.2-compatible** and shell stays POSIX `sh` (busybox ash), because the CCU3 still
    runs this code.
 
@@ -140,7 +144,18 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
      `start` leaves a process running; `start: "early"` only when the addon retries within
      seconds and logs no errors while it waits, see chapter 11's list). A block with only
      `needs`/`start` still counts as undeclared.
-   - USB sticks: `"groups": ["usbstorage"], "paths": ["/media"]`.
+   - USB sticks: `"groups": ["usbstorage"], "paths": ["/media"]`; the stick may be absent.
+   - An addon that brings device descriptions (homebrew devices) declares them in `devices` and
+     drops, on openccu-lite, the rc.d code that links or copies them into `/firmware/rftypes`,
+     patches `DEVDB.tcl` or copies pictures into `/www`; it can then stay confined and needs no
+     process. The WebUI's device pictures and `DEVDB.tcl` are at the CCU's paths already.
+   - Scheduled jobs: inside the daemon, or as the addon's own timers (`runtime.timers`, `bin`,
+     the scope `timers:addon`); never a crontab line or a unit file.
+   - A live database or data on a USB stick: a `backup` block with a snapshot `hook`, a
+     `staging` directory and a `restore` program; keep a nightly snapshot for the CCU.
+   - Alerts of the addon's own ("battery low"): an addon notice on openccu-lite
+     (`/api/system/v1/addon-notices`, the control token).
+   - The status LED: the LED API, never a brightness number in sysfs.
    - Aim for no `root`. A confined addon may not declare a root-equivalent capability
      (`CAP_SYS_ADMIN`, `CAP_NET_ADMIN`, `CAP_DAC_OVERRIDE`, `CAP_CHOWN`, `CAP_SETUID`, … the
      list in chapter 11) or the groups `occulite` and `root`: the system refuses such a
@@ -186,9 +201,14 @@ Work through chapter 12 in order. Make one commit per step, and explain why in e
    described in chapter 12, step 8. For Node.js, build it on the npm package `occulite-client`
    (https://github.com/openccu-lite/occulite-client, read its `docs/porting.md` first), loaded
    lazily in the openccu-lite code path; keep the CCU libraries for the CCU path:
-   - version probe, `/snapshot`, `/events/sse?since=`;
-   - local token for reads, `meta:write` for writes; off the system a token option or client
-     pairing;
+   - version probe (occulite-client's `probe()`/`probeUntil()`; a timeout is never a CCU),
+     `/snapshot`, `/events/sse?since=`;
+   - local token for reads (names only), `meta:write` for writes; off the system a token
+     option or client pairing; the addon's own token file is read again at every start;
+   - if the addon reacts to key presses: `reportValueUsage` for those channels at start and on
+     a configuration change, because nothing on openccu-lite calls it; and a `PRESS_*` from the
+     state store is never a press, only a stream event is;
+   - a name equal to the channel's address counts as "unnamed";
    - the state store (`GET /api/rpc/v1/state`) instead of a `getParamset` sweep at start, when
      `/version` says `capabilities.state`;
    - degrade on 401;
